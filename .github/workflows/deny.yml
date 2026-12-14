@@ -1,0 +1,34 @@
+name: Dependencies
+
+# Advisories appear without any commit, so this also runs weekly.
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml, Cargo.lock, deny.toml, .github/workflows/deny.yml]
+  pull_request:
+    paths: [Cargo.toml, Cargo.lock, deny.toml, .github/workflows/deny.yml]
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: deny-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  deny:
+    # The checks read Cargo.lock and the advisory database; deny.toml pins the target to Windows.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: deny
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Pinned, so a new release can't break the job by changing the deny.toml format.
+      - run: cargo install cargo-deny --locked --version 0.20.2
+      - run: cargo deny check
