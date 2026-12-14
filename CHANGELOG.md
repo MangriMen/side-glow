@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Only one SideGlow runs at a time; starting it again opens the settings of the running one.
+- "Start with Windows" in the settings.
+- Tray items "Open config folder" and "Open log", and a tooltip that shows the pause.
+- Panics are written to the log with a backtrace and shown in a message box. The log of the
+  previous run is kept as `sideglow.old.log`, and log lines carry the time since start.
+- "Reset to defaults" asks for a confirmation.
+
 ### Changed
 
 - The config and the log moved from `%APPDATA%` to `%LOCALAPPDATA%\SideGlow`, because the
@@ -18,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overwritten. An invalid config is reported in the settings window, with the path of its
   backup. A failed save is reported and retried.
 - The startup error dialog had a stray indent.
+- Where Windows doesn't limit the capture rate itself, the software limiter no longer drops
+  frames by chance, and the last frame before a still picture is no longer lost, so the glow
+  can't stay on stale colors.
+- Changing the FPS restarts the capture once, after the last change; a capture that fails to
+  start is retried with growing pauses and logged once.
+- Duplicated outputs no longer flicker; a new manual output takes a free edge.
+- Stopping a capture no longer blocks the interface.
 
 ## [0.1.1] - 2026-10-02
 

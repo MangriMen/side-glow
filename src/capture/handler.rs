@@ -5,7 +5,8 @@ use crate::glow::bus::ColorBus;
 use parking_lot::{Condvar, Mutex};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext};
+use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext, ID3D11Multithread};
+use windows::core::Interface as _;
 use windows_capture::capture::{Context, GraphicsCaptureApiHandler};
 use windows_capture::frame::Frame;
 use windows_capture::graphics_capture_api::InternalCaptureControl;
@@ -26,6 +27,11 @@ impl FrameLimiter {
     /// When the next frame is due, i.e. when a frame dropped now may be used.
     fn due(&self) -> Option<Instant> {
         self.next
+    }
+
+    /// Marks the slot starting at `slot` as used by a frame that was accepted late.
+    fn occupy(&mut self, slot: Instant, interval: Duration) {
+        self.next = Some(slot + interval);
     }
 
     fn accept(&mut self, now: Instant, interval: Duration) -> bool {
@@ -69,6 +75,8 @@ struct Shared {
 struct State {
     context: ID3D11DeviceContext,
     samplers: Vec<ZoneSampler>,
+    /// Shared with the late-frame thread: a frame it publishes uses up a slot too.
+    limiter: FrameLimiter,
     /// A frame that was copied but not read back because of the frame limiter.
     pending: Option<Pending>,
     closed: bool,
@@ -76,6 +84,7 @@ struct State {
 
 struct Pending {
     due: Instant,
+    interval: Duration,
     plan: Arc<SourcePlan>,
 }
 
@@ -116,6 +125,7 @@ impl Shared {
                 continue;
             }
             let pending = state.pending.take().expect("checked above");
+            state.limiter.occupy(pending.due, pending.interval);
             if let Err(err) = self.read_and_publish(&mut state, &pending.plan) {
                 log::warn!("failed to read a late frame: {err:#}");
             }
@@ -131,7 +141,6 @@ pub struct ZoneCapture {
     session_fps: u32,
     os_throttled: bool,
     device: ID3D11Device,
-    limiter: FrameLimiter,
 }
 
 impl GraphicsCaptureApiHandler for ZoneCapture {
@@ -139,10 +148,17 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
     type Error = anyhow::Error;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
+        // The context is used from the capture thread and the late-frame thread, one at a
+        // time under a lock; this also guards against the capture API using it meanwhile.
+        if let Ok(multithread) = ctx.device.cast::<ID3D11Multithread>() {
+            // SAFETY: plain COM call on a live interface.
+            let _ = unsafe { multithread.SetMultithreadProtected(true) };
+        }
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 context: ctx.device_context,
                 samplers: Vec::new(),
+                limiter: FrameLimiter::default(),
                 pending: None,
                 closed: false,
             }),
@@ -162,7 +178,6 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
             session_fps: ctx.flags.session_fps,
             os_throttled: ctx.flags.os_throttled,
             device: ctx.device,
-            limiter: FrameLimiter::default(),
         })
     }
 
@@ -178,14 +193,14 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
         // without that support, and while the FPS setting differs from the session's (the
         // interval is fixed per session and a changed value restarts it after a delay).
         let limited = !self.os_throttled || plan.target_fps != self.session_fps;
-        let accepted = !limited || {
-            let interval = Duration::from_secs(1) / plan.target_fps.max(1);
-            self.limiter.accept(Instant::now(), interval)
-        };
+        let interval = Duration::from_secs(1) / plan.target_fps.max(1);
 
         let texture = frame.as_raw_texture();
         let (width, height) = (frame.width(), frame.height());
         let mut state = self.shared.state.lock();
+        let accepted = !limited || state.limiter.accept(Instant::now(), interval);
+        // The copies below overwrite what a pending frame would read.
+        state.pending = None;
         state
             .samplers
             .resize_with(plan.zones.len(), ZoneSampler::default);
@@ -203,10 +218,17 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
         }
 
         if accepted {
-            state.pending = None;
             self.shared.read_and_publish(&mut state, &plan)?;
-        } else if let Some(due) = self.limiter.due() {
-            state.pending = Some(Pending { due, plan });
+        } else if let Some(due) = state.limiter.due() {
+            // The capture pool hands this surface out again after the callback, so the
+            // queued copy must reach the GPU now, not at the later read.
+            // SAFETY: the context is used under the state lock only.
+            unsafe { state.context.Flush() };
+            state.pending = Some(Pending {
+                due,
+                interval,
+                plan,
+            });
             self.shared.wake.notify_one();
         }
         Ok(())
@@ -269,6 +291,20 @@ mod tests {
         // 30 fps delivered at 30 fps with +-1.5 ms of jitter.
         let n = accepted(33_333, &[0, -1_500, 1_500, -700, 900], 300, 30);
         assert_eq!(n, 300);
+    }
+
+    #[test]
+    fn a_late_frame_uses_up_its_slot() {
+        let start = Instant::now();
+        let interval = Duration::from_millis(20);
+        let mut limiter = FrameLimiter::default();
+        assert!(limiter.accept(start, interval));
+        // Dropped at 16.7 ms; it is published late, at the slot at 20 ms.
+        assert!(!limiter.accept(start + Duration::from_micros(16_700), interval));
+        limiter.occupy(limiter.due().unwrap(), interval);
+        // The next 60 Hz frame (33.3 ms) belongs to the slot at 40 ms: dropped.
+        assert!(!limiter.accept(start + Duration::from_micros(33_300), interval));
+        assert!(limiter.accept(start + Duration::from_micros(50_000), interval));
     }
 
     #[test]

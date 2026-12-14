@@ -222,6 +222,10 @@ impl CaptureService {
             session.seen_fps = plan.target_fps;
 
             if session.restart_at.is_some_and(|at| at <= now) {
+                if session.control.is_some() {
+                    // A restart for a new FPS isn't a failure; don't carry old ones over.
+                    session.failures = 0;
+                }
                 session.restart(&self.bus, &mut self.stopper);
                 if session.control.is_none() {
                     session.failures += 1;
@@ -265,7 +269,10 @@ impl CaptureService {
 
 impl Drop for CaptureService {
     fn drop(&mut self) {
-        self.stop_all();
+        // `shutdown` already stopped everything and waited; don't wait twice.
+        if !self.sessions.is_empty() {
+            self.stop_all();
+        }
     }
 }
 
