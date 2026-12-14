@@ -41,6 +41,11 @@ impl ColorBus {
         self.ctx.request_repaint_of(ViewportId::ROOT);
     }
 
+    /// Wakes the root viewport without new colors, e.g. when a capture ended on its own.
+    pub fn wake(&self) {
+        self.ctx.request_repaint_of(ViewportId::ROOT);
+    }
+
     pub fn latest(&self, key: OutputKey) -> Option<Arc<[Rgb]>> {
         self.slots.lock().get(&key).cloned()
     }

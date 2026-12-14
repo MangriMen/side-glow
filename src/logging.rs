@@ -6,6 +6,7 @@ use parking_lot::Mutex;
 use std::io::Write;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
 const LOG_FILE: &str = "sideglow.log";
 const OLD_LOG_FILE: &str = "sideglow.old.log";
@@ -74,8 +75,13 @@ pub fn init() {
         crate::config::store::app_dir().and_then(|dir| {
             std::fs::create_dir_all(&dir).ok()?;
             // Keep the log of the previous run: it is the one that explains a crash.
-            let _ = std::fs::rename(dir.join(LOG_FILE), dir.join(OLD_LOG_FILE));
-            std::fs::File::create(dir.join(LOG_FILE)).ok()
+            let path = dir.join(LOG_FILE);
+            if std::fs::rename(&path, dir.join(OLD_LOG_FILE)).is_ok() || !path.exists() {
+                std::fs::File::create(path).ok()
+            } else {
+                // The old log couldn't be moved; add to it rather than erase it.
+                std::fs::OpenOptions::new().append(true).open(path).ok()
+            }
         })
     };
     let logger = Logger {
@@ -95,7 +101,10 @@ fn install_panic_hook() {
         let thread = std::thread::current();
         let name = thread.name().unwrap_or("unnamed");
         let backtrace = std::backtrace::Backtrace::force_capture();
-        log::error!("panic in thread '{name}': {info}\n{backtrace}");
+        // Addresses in the backtrace are only meaningful with the module's load address.
+        // SAFETY: a null name asks for the handle of the running exe.
+        let base = unsafe { GetModuleHandleW(None) }.map_or(0, |module| module.0 as usize);
+        log::error!("panic in thread '{name}' (exe base {base:#x}): {info}\n{backtrace}");
         log::logger().flush();
 
         if !cfg!(debug_assertions) {

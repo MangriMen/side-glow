@@ -2,7 +2,7 @@
 //! one to open its settings window instead.
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
 };
 use windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent,
@@ -28,18 +28,29 @@ impl Primary {
     pub fn standalone() -> Self {
         Self { show_event: None }
     }
+
+    pub fn is_standalone(&self) -> bool {
+        self.show_event.is_none()
+    }
 }
 
 /// Must be the first thing `main` does: before the log is opened, since a second instance
 /// would otherwise truncate the log of the first.
 pub fn acquire() -> Instance {
-    // The handle is never closed: the mutex lives as long as the process does.
-    // SAFETY: the name is a valid, NUL-terminated wide string literal.
+    // The event comes first, so another start can always find it once the mutex exists.
+    // Auto-reset, unsignaled; created or opened if another instance made it. Handles are
+    // never closed: they live as long as the process does.
+    // SAFETY: the names are valid, NUL-terminated wide string literals.
+    let show_event = unsafe { CreateEventW(None, false, false, w!(r"Local\SideGlow.Show")) }
+        .ok()
+        .map(|handle| handle.0 as isize);
     let mutex = unsafe { CreateMutexW(None, false, w!(r"Local\SideGlow")) };
     // Must be read right after the call; success with this error means "opened existing".
     // SAFETY: plain thread-local error code read.
-    let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-    if mutex.is_err() {
+    let error = unsafe { GetLastError() };
+    // Access denied: the mutex exists but belongs to a more privileged instance.
+    let existed = error == ERROR_ALREADY_EXISTS || error == ERROR_ACCESS_DENIED;
+    if mutex.is_err() && !existed {
         // Can't tell whether another instance runs; starting is the safer failure.
         return Instance::Primary(Primary { show_event: None });
     }
@@ -47,10 +58,6 @@ pub fn acquire() -> Instance {
         ask_to_show_settings();
         return Instance::AlreadyRunning;
     }
-    // SAFETY: as above; the event is auto-reset and starts unsignaled.
-    let show_event = unsafe { CreateEventW(None, false, false, w!(r"Local\SideGlow.Show")) }
-        .ok()
-        .map(|handle| handle.0 as isize);
     Instance::Primary(Primary { show_event })
 }
 

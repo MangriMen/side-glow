@@ -43,11 +43,12 @@ function Get-GpuAverage($samples, [int] $processId) {
 function Measure-Run([string] $exe, [string] $mode) {
     $pattern = Start-Process -FilePath $Pattern -ArgumentList $mode -PassThru
     Start-Sleep -Seconds 2
-    $app = Start-Process -FilePath $exe -ArgumentList @('--config', $Config) -PassThru
+    $app = Start-Process -FilePath $exe -ArgumentList @('--config', "`"$Config`"") -PassThru
     try {
         Start-Sleep -Seconds $Warmup
         $proc = Get-Process -Id $app.Id
-        $dwm = Get-Process -Name dwm | Select-Object -First 1
+        $session = (Get-Process -Id $PID).SessionId
+        $dwm = Get-Process -Name dwm | Where-Object SessionId -eq $session | Select-Object -First 1
         $cpuBefore = $proc.TotalProcessorTime
         $dwmCpuBefore = $dwm.TotalProcessorTime
         # Sampling the GPU counters once per second doubles as the measurement window.

@@ -99,6 +99,11 @@ impl ConfigStore {
     pub fn tick(&mut self, config: &Config) -> Option<Duration> {
         if *config == self.saved {
             self.dirty_since = None;
+            // Changed back to what is on disk, so a failed save no longer matters.
+            if self.save_failed {
+                self.save_failed = false;
+                self.notice = None;
+            }
             return None;
         }
         let delay = if self.save_failed {
