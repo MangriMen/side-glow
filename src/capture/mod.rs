@@ -115,9 +115,46 @@ struct Session {
     started_at: Option<Instant>,
 }
 
+/// Stops capture threads off the UI thread: stopping joins the thread, which can take long
+/// (or forever) when it is stuck waiting for a GPU that is resetting.
+#[derive(Default)]
+struct Stopper {
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+/// How long shutdown waits for capture threads before leaving them behind.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
+
+impl Stopper {
+    fn stop(&mut self, name: String, control: CaptureControl<ZoneCapture, anyhow::Error>) {
+        self.threads.retain(|t| !t.is_finished());
+        let stop = move || {
+            if let Err(err) = control.stop() {
+                log::warn!("failed to stop capture of {name}: {err}");
+            }
+        };
+        match std::thread::Builder::new()
+            .name("sideglow-stop-capture".into())
+            .spawn(stop)
+        {
+            Ok(thread) => self.threads.push(thread),
+            Err(err) => log::warn!("failed to start a thread to stop a capture: {err}"),
+        }
+    }
+
+    fn wait(&mut self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while self.threads.iter().any(|t| !t.is_finished()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.threads.retain(|t| !t.is_finished());
+    }
+}
+
 pub struct CaptureService {
     bus: Arc<ColorBus>,
     sessions: HashMap<SessionKey, Session>,
+    stopper: Stopper,
 }
 
 impl CaptureService {
@@ -125,6 +162,7 @@ impl CaptureService {
         Self {
             bus,
             sessions: HashMap::new(),
+            stopper: Stopper::default(),
         }
     }
 
@@ -135,10 +173,11 @@ impl CaptureService {
     pub fn sync(&mut self, plans: &[SourcePlan]) -> Option<Duration> {
         let now = Instant::now();
 
+        let stopper = &mut self.stopper;
         self.sessions.retain(|key, session| {
             let keep = plans.iter().any(|p| session_key(&p.monitor) == *key);
             if !keep {
-                session.stop();
+                session.stop(stopper);
             }
             keep
         });
@@ -183,7 +222,7 @@ impl CaptureService {
             session.seen_fps = plan.target_fps;
 
             if session.restart_at.is_some_and(|at| at <= now) {
-                session.restart(&self.bus);
+                session.restart(&self.bus, &mut self.stopper);
                 if session.control.is_none() {
                     session.failures += 1;
                     session.restart_at = Some(now + retry_delay(session.failures));
@@ -215,10 +254,12 @@ impl CaptureService {
         status
     }
 
+    /// Stops every session and waits a moment for the capture threads to end.
     pub fn stop_all(&mut self) {
         for (_, mut session) in self.sessions.drain() {
-            session.stop();
+            session.stop(&mut self.stopper);
         }
+        self.stopper.wait(SHUTDOWN_WAIT);
     }
 }
 
@@ -229,11 +270,9 @@ impl Drop for CaptureService {
 }
 
 impl Session {
-    fn stop(&mut self) {
-        if let Some(control) = self.control.take()
-            && let Err(err) = control.stop()
-        {
-            log::warn!("failed to stop capture of {}: {err}", self.name);
+    fn stop(&mut self, stopper: &mut Stopper) {
+        if let Some(control) = self.control.take() {
+            stopper.stop(self.name.clone(), control);
         }
     }
 
@@ -258,8 +297,8 @@ impl Session {
         self.restart_at = Some(now + retry_delay(self.failures));
     }
 
-    fn restart(&mut self, bus: &Arc<ColorBus>) {
-        self.stop();
+    fn restart(&mut self, bus: &Arc<ColorBus>, stopper: &mut Stopper) {
+        self.stop(stopper);
         self.restart_at = None;
 
         let plan = self.plan.lock().clone();
