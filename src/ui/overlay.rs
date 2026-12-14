@@ -2,6 +2,7 @@
 
 use crate::display::PxRect;
 use eframe::egui::{self, ViewportBuilder, ViewportCommand};
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
@@ -9,8 +10,18 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetWindowThreadProcessId, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
+    WDA_NONE,
 };
 use windows::core::HSTRING;
+
+/// Whether the overlays are excluded from screen capture. On by default: otherwise a glow
+/// shown on a captured monitor would feed back into the colors that are sampled.
+static HIDE_FROM_CAPTURE: AtomicBool = AtomicBool::new(true);
+
+/// Returns whether the setting changed, in which case the overlays need a pass to apply it.
+pub fn set_hide_from_capture(hide: bool) -> bool {
+    HIDE_FROM_CAPTURE.swap(hide, Ordering::Relaxed) != hide
+}
 
 /// Tells DWM not to draw an accent border, matching `DWMWA_COLOR_NONE` in the Win32 headers
 /// (not exposed as a constant by the `windows` crate).
@@ -49,6 +60,9 @@ pub struct OverlayState {
     attempts: u32,
     tuned: bool,
     tune_attempts: u32,
+    /// The window handle once found, and the capture exclusion last applied to it.
+    hwnd: Option<isize>,
+    hidden: Option<bool>,
 }
 
 impl OverlayState {
@@ -62,7 +76,16 @@ impl OverlayState {
             // The window may not exist yet on the first pass, so a miss is retried a few
             // times (once per viewport pass) before giving up.
             self.tune_attempts += 1;
-            self.tuned = tune_window(title, self.tune_attempts == MAX_TUNE_ATTEMPTS);
+            self.hwnd = tune_window(title, self.tune_attempts == MAX_TUNE_ATTEMPTS)
+                .map(|hwnd| hwnd.0 as isize);
+            self.tuned = self.hwnd.is_some();
+        }
+        if let Some(hwnd) = self.hwnd {
+            let hide = HIDE_FROM_CAPTURE.load(Ordering::Relaxed);
+            if self.hidden != Some(hide) {
+                self.hidden = Some(hide);
+                apply_capture_exclusion(HWND(hwnd as *mut std::ffi::c_void), title, hide);
+            }
         }
 
         if self.placed_for != Some(rect) {
@@ -112,26 +135,31 @@ impl OverlayState {
     }
 }
 
-/// One-time Win32 touch-up for a freshly created overlay window:
-/// - excludes it from screen capture, so the glow and the zone frames never feed back into
-///   the colors that are sampled;
-/// - turns off Windows 11's automatic corner rounding and accent border, which otherwise eat
-///   a sliver of every edge on an undecorated window and leave whatever is behind it showing
-///   through.
+/// Keeps the window out of screen capture (so the glow and the zone frames don't feed back
+/// into the colors that are sampled), or puts it back in, for screenshots and tests.
+fn apply_capture_exclusion(hwnd: HWND, title: &str, hide: bool) {
+    let affinity = if hide {
+        WDA_EXCLUDEFROMCAPTURE
+    } else {
+        WDA_NONE
+    };
+    if let Err(err) = unsafe { SetWindowDisplayAffinity(hwnd, affinity) } {
+        log::warn!("cannot change the capture exclusion of '{title}': {err}");
+    }
+}
+
+/// One-time Win32 touch-up for a freshly created overlay window: turns off Windows 11's
+/// automatic corner rounding and accent border, which otherwise eat a sliver of every edge
+/// on an undecorated window and leave whatever is behind it showing through.
 ///
-/// Returns whether the window was found and the capture exclusion applied; `last_try` makes
-/// a miss worth a warning.
-fn tune_window(title: &str, last_try: bool) -> bool {
+/// Returns the window if it was found; `last_try` makes a miss worth a warning.
+fn tune_window(title: &str, last_try: bool) -> Option<HWND> {
     let Some(hwnd) = find_own_window(title) else {
         if last_try {
             log::warn!("cannot find window '{title}' to tune");
         }
-        return false;
+        return None;
     };
-    let excluded = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) };
-    if let Err(err) = &excluded {
-        log::warn!("cannot exclude '{title}' from capture: {err}");
-    }
     let no_round = DWMWCP_DONOTROUND;
     if let Err(err) = unsafe {
         DwmSetWindowAttribute(
@@ -154,7 +182,7 @@ fn tune_window(title: &str, last_try: bool) -> bool {
     } {
         log::warn!("cannot disable the accent border for '{title}': {err}");
     }
-    excluded.is_ok()
+    Some(hwnd)
 }
 
 /// The top-level window with this title that belongs to this process.

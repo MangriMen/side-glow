@@ -58,6 +58,11 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
                     .on_hover_text(help::AUTO_LAYOUT);
                 ui.checkbox(&mut view.config.show_zone_preview, "Show capture zones")
                     .on_hover_text(help::ZONE_PREVIEW);
+                ui.checkbox(
+                    &mut view.config.hide_from_capture,
+                    "Hide glow from screenshots",
+                )
+                .on_hover_text(help::HIDE_FROM_CAPTURE);
             });
 
         egui::CollapsingHeader::new("Look")
