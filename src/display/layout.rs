@@ -3,6 +3,7 @@
 
 use super::{MonitorInfo, PxRect};
 use crate::config::{Config, Edge, OutputConfig, OutputKey, SegmentMapping};
+use std::collections::HashSet;
 
 /// Gap in pixels still treated as "touching" (some drivers leave off-by-one seams).
 const ADJACENCY_TOLERANCE: i32 = 2;
@@ -105,6 +106,9 @@ pub struct ResolvedOutput {
 
 pub fn resolve(config: &Config, monitors: &[MonitorInfo]) -> Vec<ResolvedOutput> {
     let find = |id| monitors.iter().find(|m| m.id.matches(id));
+    // Outputs with the same key would share a window and a color slot, so only the first
+    // one of a duplicated link is used.
+    let mut seen = HashSet::new();
     config
         .outputs
         .iter()
@@ -112,7 +116,7 @@ pub fn resolve(config: &Config, monitors: &[MonitorInfo]) -> Vec<ResolvedOutput>
         .filter_map(|o| {
             let source = find(&o.source)?;
             let target = find(&o.target)?;
-            if source.handle == target.handle {
+            if source.handle == target.handle || !seen.insert(o.key()) {
                 return None;
             }
             Some(ResolvedOutput {
@@ -222,6 +226,43 @@ pub fn zone_rect(output: &ResolvedOutput) -> PxRect {
     rect
 }
 
+/// Whether an earlier output in the list describes the same link as the one at `index`.
+pub fn is_duplicate(outputs: &[OutputConfig], index: usize) -> bool {
+    let key = outputs[index].key();
+    outputs[..index].iter().any(|o| o.key() == key)
+}
+
+/// A fresh manual output: the primary monitor as the source and another monitor as the
+/// target, on the first edge that isn't linked yet.
+pub fn new_manual_output(monitors: &[MonitorInfo], existing: &[OutputConfig]) -> OutputConfig {
+    let source = monitors.iter().find(|m| m.is_primary).or(monitors.first());
+    let id_of = |m: Option<&MonitorInfo>| m.map(|m| m.id.clone()).unwrap_or_default();
+    let mut fallback = None;
+    for target in monitors
+        .iter()
+        .filter(|m| Some(m.handle) != source.map(|s| s.handle))
+    {
+        for edge in Edge::ALL {
+            let output = OutputConfig {
+                source: id_of(source),
+                target: target.id.clone(),
+                source_edge: edge,
+                ..Default::default()
+            };
+            if !existing.iter().any(|o| o.key() == output.key()) {
+                return output;
+            }
+            fallback.get_or_insert(output);
+        }
+    }
+    // Everything is linked already (or there is nothing to link to); the duplicate is
+    // shown as such in the list.
+    fallback.unwrap_or_else(|| OutputConfig {
+        source: id_of(source),
+        ..Default::default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,6 +280,37 @@ mod tests {
             scale: 1.0,
             is_primary: primary,
         }
+    }
+
+    #[test]
+    fn manual_output_links_primary_to_another_monitor() {
+        let left = monitor("A", PxRect::new(-1920, 0, 1920, 1080), false);
+        let main = monitor("B", PxRect::new(0, 0, 1920, 1080), true);
+        let monitors = [left.clone(), main.clone()];
+        let first = new_manual_output(&monitors, &[]);
+        assert_eq!(first.source, main.id);
+        assert_eq!(first.target, left.id);
+
+        // The next one takes a free edge instead of duplicating the link.
+        let second = new_manual_output(&monitors, std::slice::from_ref(&first));
+        assert_eq!(second.target, left.id);
+        assert_ne!(second.source_edge, first.source_edge);
+        assert_ne!(second.key(), first.key());
+
+        // With every edge taken, a duplicate is unavoidable.
+        let all: Vec<_> = Edge::ALL
+            .iter()
+            .map(|&source_edge| OutputConfig {
+                source_edge,
+                ..first.clone()
+            })
+            .collect();
+        assert_eq!(new_manual_output(&monitors, &all).target, left.id);
+
+        // A single monitor has nothing to link to.
+        let output = new_manual_output(std::slice::from_ref(&main), &[]);
+        assert_eq!(output.source, main.id);
+        assert_eq!(output.target, MonitorId::default());
     }
 
     fn links(outputs: &[OutputConfig]) -> Vec<(String, Edge)> {
@@ -406,5 +478,28 @@ mod tests {
 
         config.outputs[0].enabled = false;
         assert!(resolve(&config, &monitors).is_empty());
+    }
+
+    #[test]
+    fn duplicated_links_resolve_once() {
+        let monitors = [
+            monitor("A", PxRect::new(0, 0, 1920, 1080), true),
+            monitor("B", PxRect::new(1920, 0, 1920, 1080), false),
+        ];
+        let sources = source_monitors(&Config::default(), &monitors);
+        let outputs = auto_outputs(&monitors, &sources, &[]);
+        assert_eq!(outputs.len(), 1);
+
+        let mut config = Config {
+            outputs: vec![outputs[0].clone(), outputs[0].clone()],
+            ..Default::default()
+        };
+        assert!(!is_duplicate(&config.outputs, 0));
+        assert!(is_duplicate(&config.outputs, 1));
+        assert_eq!(resolve(&config, &monitors).len(), 1);
+
+        // A disabled first copy doesn't hide the second.
+        config.outputs[0].enabled = false;
+        assert_eq!(resolve(&config, &monitors).len(), 1);
     }
 }

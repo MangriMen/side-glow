@@ -22,8 +22,9 @@ const STARTUP_HIDE_FRAMES: u64 = 3;
 type LayoutInputs = (Vec<MonitorInfo>, Vec<MonitorId>);
 
 /// The root viewport is the (usually hidden) settings window. Its `logic` pass drives
-/// everything else: monitors, capture sessions and the glow windows, which are deferred
-/// viewports that repaint on their own when new colors arrive.
+/// everything else: monitors, capture sessions and the glow windows. The glow windows are
+/// immediate viewports (see `GlowWindow::show`), so new colors repaint them through this
+/// pass.
 pub struct SideGlowApp {
     config: Config,
     store: ConfigStore,
@@ -243,6 +244,7 @@ impl eframe::App for SideGlowApp {
                         status: &status,
                         bus: &self.bus,
                         paused: self.paused,
+                        notice: self.store.notice(),
                     },
                 )
             })

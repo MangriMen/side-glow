@@ -2,10 +2,11 @@
 
 use crate::capture::SessionStatus;
 use crate::config::{
-    CaptureConfig, Config, Edge, FPS_RANGE, GLOW_SPREAD_RANGE, GlowMode, LookConfig, MonitorId,
-    OutputConfig, SEGMENTS_RANGE, STRIDE_RANGE, SegmentMapping, ZONE_DEPTH_RANGE,
+    BRIGHTNESS_RANGE, CaptureConfig, Config, Edge, FPS_RANGE, GLOW_SPREAD_RANGE, GlowMode,
+    LookConfig, MonitorId, OPACITY_RANGE, OutputConfig, SATURATION_RANGE, SEGMENTS_RANGE,
+    SMOOTHING_RANGE, STRIDE_RANGE, SegmentMapping, ZONE_DEPTH_RANGE,
 };
-use crate::display::layout::{ResolvedOutput, source_monitors};
+use crate::display::layout::{ResolvedOutput, is_duplicate, new_manual_output, source_monitors};
 use crate::display::{MonitorInfo, PxRect};
 use crate::glow::bus::ColorBus;
 use crate::glow::color::{adjust, to_color32};
@@ -28,11 +29,16 @@ pub struct SettingsView<'a> {
     pub status: &'a [(String, SessionStatus)],
     pub bus: &'a ColorBus,
     pub paused: bool,
+    /// A problem with the config file, if there is one.
+    pub notice: Option<&'a str>,
 }
 
 pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
     let mut action = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
+        if let Some(notice) = view.notice {
+            ui.colored_label(ui.visuals().warn_fg_color, notice);
+        }
         status_line(ui, view.status, view.paused);
         ui.add_space(4.0);
 
@@ -109,18 +115,24 @@ fn look_section(ui: &mut egui::Ui, look: &mut LookConfig) {
     slider(
         ui,
         &mut look.brightness,
-        0.0..=2.0,
+        BRIGHTNESS_RANGE,
         "Brightness",
         help::BRIGHTNESS,
     );
     slider(
         ui,
         &mut look.saturation,
-        0.0..=2.0,
+        SATURATION_RANGE,
         "Saturation",
         help::SATURATION,
     );
-    slider(ui, &mut look.opacity, 0.0..=1.0, "Opacity", help::OPACITY);
+    slider(
+        ui,
+        &mut look.opacity,
+        OPACITY_RANGE,
+        "Opacity",
+        help::OPACITY,
+    );
     slider(
         ui,
         &mut look.glow_spread,
@@ -129,7 +141,7 @@ fn look_section(ui: &mut egui::Ui, look: &mut LookConfig) {
         help::GLOW_SPREAD,
     );
     ui.add(
-        egui::Slider::new(&mut look.smoothing_ms, 0.0..=2000.0)
+        egui::Slider::new(&mut look.smoothing_ms, SMOOTHING_RANGE)
             .text("Smoothing")
             .suffix(" ms"),
     )
@@ -264,7 +276,7 @@ fn monitor_map(
             .interact_pointer_pos()
             .and_then(|pos| monitors.iter().find(|m| to_screen(&m.rect).contains(pos)));
         if let Some(monitor) = clicked {
-            toggle_source(config, &sources, &monitor.id);
+            config.toggle_source(&sources, &monitor.id);
         }
     }
 }
@@ -292,19 +304,6 @@ fn edge_strip(rect: Rect, edge: Edge, a: f32, b: f32, thickness: f32) -> Rect {
     }
 }
 
-fn toggle_source(config: &mut Config, current: &[MonitorId], id: &MonitorId) {
-    let mut sources = current.to_vec();
-    if let Some(index) = sources.iter().position(|s| s.matches(id)) {
-        if sources.len() == 1 {
-            return; // Keep at least one captured monitor.
-        }
-        sources.remove(index);
-    } else {
-        sources.push(id.clone());
-    }
-    config.sources = sources;
-}
-
 fn outputs_section(
     ui: &mut egui::Ui,
     config: &mut Config,
@@ -325,11 +324,13 @@ fn outputs_section(
         ui.label("No outputs. Connect a monitor next to a captured one, or add one manually.");
     }
 
+    let duplicates: Vec<bool> = (0..outputs.len())
+        .map(|index| is_duplicate(outputs, index))
+        .collect();
     for (index, output) in outputs.iter_mut().enumerate() {
         let connected = [&output.source, &output.target]
             .iter()
             .all(|id| monitors.iter().any(|m| m.id.matches(id)));
-        // Plain ASCII: egui's default fonts have no arrows.
         let mut title = format!(
             "{}: {} edge of {}",
             output.target.display_name(),
@@ -338,6 +339,9 @@ fn outputs_section(
         );
         if !connected {
             title.push_str(" (disconnected)");
+        }
+        if duplicates[index] {
+            title.push_str(" (duplicate, ignored)");
         }
 
         ui.horizontal(|ui| {
@@ -365,7 +369,8 @@ fn outputs_section(
     if manual {
         ui.horizontal(|ui| {
             if ui.button("Add output").on_hover_text(help::ADD).clicked() {
-                outputs.push(new_manual_output(monitors));
+                let output = new_manual_output(monitors, outputs);
+                outputs.push(output);
             }
             if ui
                 .button("Detect from layout")
@@ -377,18 +382,6 @@ fn outputs_section(
         });
     }
     action
-}
-
-fn new_manual_output(monitors: &[MonitorInfo]) -> OutputConfig {
-    let source = monitors.iter().find(|m| m.is_primary).or(monitors.first());
-    let target = monitors
-        .iter()
-        .find(|m| Some(m.handle) != source.map(|s| s.handle));
-    OutputConfig {
-        source: source.map(|m| m.id.clone()).unwrap_or_default(),
-        target: target.map(|m| m.id.clone()).unwrap_or_default(),
-        ..Default::default()
-    }
 }
 
 fn link_editor(
@@ -466,7 +459,13 @@ fn output_editor(
         ZONE_DEPTH_RANGE,
     );
     if output.mode == GlowMode::Overlay {
-        override_slider(ui, "Opacity", &mut output.opacity, look.opacity, 0.0..=1.0);
+        override_slider(
+            ui,
+            "Opacity",
+            &mut output.opacity,
+            look.opacity,
+            OPACITY_RANGE,
+        );
     }
     override_slider(
         ui,
@@ -480,7 +479,7 @@ fn output_editor(
         "Brightness",
         &mut output.brightness,
         look.brightness,
-        0.0..=2.0,
+        BRIGHTNESS_RANGE,
     );
 }
 

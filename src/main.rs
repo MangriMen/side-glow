@@ -23,20 +23,10 @@ fn main() {
     if let Err(err) = run() {
         log::error!("failed to start: {err}");
         let log_hint = config::store::app_dir()
-            .map(|dir| {
-                format!(
-                    "
-
-Log: {}",
-                    dir.join("sideglow.log").display()
-                )
-            })
+            .map(|dir| format!("\n\nLog: {}", dir.join("sideglow.log").display()))
             .unwrap_or_default();
         error_dialog::show(&format!(
-            "SideGlow could not start.
-
-{err}
-
+            "SideGlow could not start.\n\n{err}\n\n\
              If this is a graphics error, update your GPU driver.{log_hint}"
         ));
         std::process::exit(1);

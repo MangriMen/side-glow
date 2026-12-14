@@ -44,9 +44,9 @@ SideGlow lives in the system tray. Left-click the icon (or pick **Settings**) to
 settings window. The tray menu can also pause the glow or quit. Hover any setting for a
 short explanation.
 
-Settings are saved automatically to `%APPDATA%\SideGlow\config.toml`, which can also be
+Settings are saved automatically to `%LOCALAPPDATA%\SideGlow\config.toml`, which can also be
 edited by hand while SideGlow is not running. Release builds write a log to
-`%APPDATA%\SideGlow\sideglow.log`; set `SIDEGLOW_LOG=debug` for more detail.
+`%LOCALAPPDATA%\SideGlow\sideglow.log`; set `SIDEGLOW_LOG=debug` for more detail.
 
 The glow windows are excluded from screen capture, so they don't show up in screenshots
 or recordings (and don't feed back into the capture).
