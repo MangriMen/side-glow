@@ -1,0 +1,190 @@
+//! The list of outputs and the editor of a single output.
+
+use super::widgets::{combo, monitor_combo, override_slider};
+use super::{SettingsAction, help};
+use crate::config::{
+    BRIGHTNESS_RANGE, CaptureConfig, Config, Edge, GLOW_SPREAD_RANGE, GlowMode, LookConfig,
+    OPACITY_RANGE, OutputConfig, SEGMENTS_RANGE, SegmentMapping, ZONE_DEPTH_RANGE,
+};
+use crate::display::MonitorInfo;
+use crate::display::layout::{is_duplicate, new_manual_output};
+use eframe::egui;
+
+pub fn outputs_section(
+    ui: &mut egui::Ui,
+    config: &mut Config,
+    monitors: &[MonitorInfo],
+) -> Option<SettingsAction> {
+    let Config {
+        outputs,
+        capture,
+        look,
+        auto_layout,
+        ..
+    } = config;
+    let manual = !*auto_layout;
+    let mut action = None;
+    let mut remove = None;
+
+    if outputs.is_empty() {
+        ui.label("No outputs. Connect a monitor next to a captured one, or add one manually.");
+    }
+
+    let duplicates: Vec<bool> = (0..outputs.len())
+        .map(|index| is_duplicate(outputs, index))
+        .collect();
+    for (index, output) in outputs.iter_mut().enumerate() {
+        let connected = [&output.source, &output.target]
+            .iter()
+            .all(|id| monitors.iter().any(|m| m.id.matches(id)));
+        let mut title = format!(
+            "{}: {} edge of {}",
+            output.target.display_name(),
+            output.source_edge.label(),
+            output.source.display_name(),
+        );
+        if !connected {
+            title.push_str(" (disconnected)");
+        }
+        if duplicates[index] {
+            title.push_str(" (duplicate, ignored)");
+        }
+
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut output.enabled, "")
+                .on_hover_text(help::OUTPUT_ENABLED);
+            egui::CollapsingHeader::new(title)
+                .id_salt(("output", index))
+                .show(ui, |ui| {
+                    if manual {
+                        link_editor(ui, index, output, monitors);
+                        if ui.button("Remove").on_hover_text(help::REMOVE).clicked() {
+                            remove = Some(index);
+                        }
+                        ui.separator();
+                    }
+                    output_editor(ui, index, output, capture, look);
+                });
+        });
+    }
+
+    if let Some(index) = remove {
+        outputs.remove(index);
+    }
+
+    if manual {
+        ui.horizontal(|ui| {
+            if ui.button("Add output").on_hover_text(help::ADD).clicked() {
+                let output = new_manual_output(monitors, outputs);
+                outputs.push(output);
+            }
+            if ui
+                .button("Detect from layout")
+                .on_hover_text(help::DETECT)
+                .clicked()
+            {
+                action = Some(SettingsAction::DetectLayout);
+            }
+        });
+    }
+    action
+}
+
+fn link_editor(
+    ui: &mut egui::Ui,
+    index: usize,
+    output: &mut OutputConfig,
+    monitors: &[MonitorInfo],
+) {
+    monitor_combo(
+        ui,
+        ("source", index),
+        "Capture from",
+        help::SOURCE,
+        &mut output.source,
+        monitors,
+    );
+    combo(
+        ui,
+        ("edge", index),
+        "Edge",
+        help::EDGE,
+        &mut output.source_edge,
+        &Edge::ALL,
+        |e| e.label(),
+    );
+    monitor_combo(
+        ui,
+        ("target", index),
+        "Glow on",
+        help::TARGET,
+        &mut output.target,
+        monitors,
+    );
+}
+
+fn output_editor(
+    ui: &mut egui::Ui,
+    index: usize,
+    output: &mut OutputConfig,
+    capture: &CaptureConfig,
+    look: &LookConfig,
+) {
+    combo(
+        ui,
+        ("mode", index),
+        "Mode",
+        help::MODE,
+        &mut output.mode,
+        &GlowMode::ALL,
+        |m| m.label(),
+    );
+    combo(
+        ui,
+        ("mapping", index),
+        "Mapping",
+        help::MAPPING,
+        &mut output.mapping,
+        &SegmentMapping::ALL,
+        |m| m.label(),
+    );
+
+    ui.label("Overrides").on_hover_text(help::OVERRIDES);
+    override_slider(
+        ui,
+        "Zones per edge",
+        &mut output.segments,
+        capture.segments,
+        SEGMENTS_RANGE,
+    );
+    override_slider(
+        ui,
+        "Capture zone depth",
+        &mut output.zone_depth_px,
+        capture.zone_depth_px,
+        ZONE_DEPTH_RANGE,
+    );
+    if output.mode == GlowMode::Overlay {
+        override_slider(
+            ui,
+            "Opacity",
+            &mut output.opacity,
+            look.opacity,
+            OPACITY_RANGE,
+        );
+    }
+    override_slider(
+        ui,
+        "Glow spread",
+        &mut output.glow_spread,
+        look.glow_spread,
+        GLOW_SPREAD_RANGE,
+    );
+    override_slider(
+        ui,
+        "Brightness",
+        &mut output.brightness,
+        look.brightness,
+        BRIGHTNESS_RANGE,
+    );
+}
