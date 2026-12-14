@@ -2,7 +2,7 @@ use super::SourcePlan;
 use super::sampler::ZoneSampler;
 use crate::display::layout::capture_zone;
 use crate::glow::bus::ColorBus;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext};
@@ -23,6 +23,11 @@ struct FrameLimiter {
 }
 
 impl FrameLimiter {
+    /// When the next frame is due, i.e. when a frame dropped now may be used.
+    fn due(&self) -> Option<Instant> {
+        self.next
+    }
+
     fn accept(&mut self, now: Instant, interval: Duration) -> bool {
         let Some(next) = self.next else {
             self.next = Some(now + interval);
@@ -52,15 +57,80 @@ pub struct CaptureFlags {
     pub os_throttled: bool,
 }
 
+/// What the capture callback and the late-frame thread share. The D3D11 immediate context
+/// isn't thread-safe, so every use of it, and of the staging textures, is under the lock.
+struct Shared {
+    state: Mutex<State>,
+    /// Signals the late-frame thread: a frame is pending, or the session ends.
+    wake: Condvar,
+    bus: Arc<ColorBus>,
+}
+
+struct State {
+    context: ID3D11DeviceContext,
+    samplers: Vec<ZoneSampler>,
+    /// A frame that was copied but not read back because of the frame limiter.
+    pending: Option<Pending>,
+    closed: bool,
+}
+
+struct Pending {
+    due: Instant,
+    plan: Arc<SourcePlan>,
+}
+
+impl Shared {
+    /// Reads back every zone copied by the last `copy_zone` calls and publishes the colors.
+    fn read_and_publish(&self, state: &mut State, plan: &SourcePlan) -> anyhow::Result<()> {
+        let State {
+            context, samplers, ..
+        } = state;
+        for (zone, sampler) in plan.zones.iter().zip(samplers) {
+            let colors = sampler.read(
+                context,
+                zone.edge.is_vertical(),
+                &zone.spans,
+                plan.sample_stride,
+            )?;
+            self.bus.publish(zone.key, colors);
+        }
+        Ok(())
+    }
+
+    /// Publishes the last frame the limiter held back once its time has come, unless a
+    /// newer frame replaced it. Without this, the glow would stay on the previous colors
+    /// when the screen stops changing right after a dropped frame, because the OS sends
+    /// frames only when the content changes.
+    fn publish_late_frames(&self) {
+        let mut state = self.state.lock();
+        loop {
+            if state.closed {
+                return;
+            }
+            let Some(due) = state.pending.as_ref().map(|p| p.due) else {
+                self.wake.wait(&mut state);
+                continue;
+            };
+            if Instant::now() < due {
+                self.wake.wait_until(&mut state, due);
+                continue;
+            }
+            let pending = state.pending.take().expect("checked above");
+            if let Err(err) = self.read_and_publish(&mut state, &pending.plan) {
+                log::warn!("failed to read a late frame: {err:#}");
+            }
+        }
+    }
+}
+
 /// Samples the capture zones of one source monitor on every (throttled) frame.
 pub struct ZoneCapture {
     plan: Arc<Mutex<Arc<SourcePlan>>>,
-    bus: Arc<ColorBus>,
+    shared: Arc<Shared>,
+    late_frames: Option<std::thread::JoinHandle<()>>,
     session_fps: u32,
     os_throttled: bool,
     device: ID3D11Device,
-    context: ID3D11DeviceContext,
-    samplers: Vec<ZoneSampler>,
     limiter: FrameLimiter,
 }
 
@@ -69,14 +139,29 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
     type Error = anyhow::Error;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State {
+                context: ctx.device_context,
+                samplers: Vec::new(),
+                pending: None,
+                closed: false,
+            }),
+            wake: Condvar::new(),
+            bus: ctx.flags.bus,
+        });
+        let late_frames = std::thread::Builder::new()
+            .name("sideglow-late-frames".into())
+            .spawn({
+                let shared = shared.clone();
+                move || shared.publish_late_frames()
+            })?;
         Ok(Self {
             plan: ctx.flags.plan,
-            bus: ctx.flags.bus,
+            shared,
+            late_frames: Some(late_frames),
             session_fps: ctx.flags.session_fps,
             os_throttled: ctx.flags.os_throttled,
             device: ctx.device,
-            context: ctx.device_context,
-            samplers: Vec::new(),
             limiter: FrameLimiter::default(),
         })
     }
@@ -92,31 +177,37 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
         // available, so a second limiter would only drop frames by chance. It is needed
         // without that support, and while the FPS setting differs from the session's (the
         // interval is fixed per session and a changed value restarts it after a delay).
-        if !self.os_throttled || plan.target_fps != self.session_fps {
+        let limited = !self.os_throttled || plan.target_fps != self.session_fps;
+        let accepted = !limited || {
             let interval = Duration::from_secs(1) / plan.target_fps.max(1);
-            if !self.limiter.accept(Instant::now(), interval) {
-                return Ok(());
+            self.limiter.accept(Instant::now(), interval)
+        };
+
+        let texture = frame.as_raw_texture();
+        let (width, height) = (frame.width(), frame.height());
+        let mut state = self.shared.state.lock();
+        state
+            .samplers
+            .resize_with(plan.zones.len(), ZoneSampler::default);
+
+        // Queue every copy before reading any of them back. A frame that the limiter drops
+        // is still copied (a small GPU copy) and read back later if nothing newer arrives.
+        {
+            let State {
+                context, samplers, ..
+            } = &mut *state;
+            for (zone, sampler) in plan.zones.iter().zip(samplers) {
+                let rect = capture_zone(width, height, zone.edge, zone.depth_px);
+                sampler.copy_zone(&self.device, context, texture, rect)?;
             }
         }
 
-        self.samplers
-            .resize_with(plan.zones.len(), ZoneSampler::default);
-        let texture = frame.as_raw_texture();
-        let (width, height) = (frame.width(), frame.height());
-
-        // Queue every copy before reading any of them back.
-        for (zone, sampler) in plan.zones.iter().zip(&mut self.samplers) {
-            let rect = capture_zone(width, height, zone.edge, zone.depth_px);
-            sampler.copy_zone(&self.device, &self.context, texture, rect)?;
-        }
-        for (zone, sampler) in plan.zones.iter().zip(&mut self.samplers) {
-            let colors = sampler.read(
-                &self.context,
-                zone.edge.is_vertical(),
-                &zone.spans,
-                plan.sample_stride,
-            )?;
-            self.bus.publish(zone.key, colors);
+        if accepted {
+            state.pending = None;
+            self.shared.read_and_publish(&mut state, &plan)?;
+        } else if let Some(due) = self.limiter.due() {
+            state.pending = Some(Pending { due, plan });
+            self.shared.wake.notify_one();
         }
         Ok(())
     }
@@ -124,6 +215,20 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
     fn on_closed(&mut self) -> Result<(), Self::Error> {
         log::info!("capture item closed");
         Ok(())
+    }
+}
+
+impl Drop for ZoneCapture {
+    fn drop(&mut self) {
+        {
+            let mut state = self.shared.state.lock();
+            state.closed = true;
+            state.pending = None;
+        }
+        self.shared.wake.notify_all();
+        if let Some(thread) = self.late_frames.take() {
+            let _ = thread.join();
+        }
     }
 }
 
