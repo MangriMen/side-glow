@@ -1,9 +1,18 @@
 //! Minimal logger: stderr in debug builds, `%LOCALAPPDATA%\SideGlow\sideglow.log` in release
-//! builds (which have no console).
+//! builds (which have no console). Also reports panics, which would otherwise vanish.
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 use parking_lot::Mutex;
 use std::io::Write;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+const LOG_FILE: &str = "sideglow.log";
+const OLD_LOG_FILE: &str = "sideglow.old.log";
+/// A panic hook must not wait for a log lock held by the panicking thread forever.
+const LOCK_TIMEOUT: Duration = Duration::from_millis(200);
+
+static START: OnceLock<Instant> = OnceLock::new();
 
 struct Logger {
     file: Option<Mutex<std::fs::File>>,
@@ -22,28 +31,36 @@ impl Log for Logger {
         if !self.enabled(record.metadata()) {
             return;
         }
+        // Time since start: enough to order and space events without a date library.
+        let uptime = START.get().map_or(Duration::ZERO, Instant::elapsed);
         let line = format!(
-            "[{:<5} {}] {}\n",
+            "[{:>9.3} {:<5} {}] {}\n",
+            uptime.as_secs_f64(),
             record.level(),
             record.target(),
             record.args()
         );
         match &self.file {
             Some(file) => {
-                let _ = file.lock().write_all(line.as_bytes());
+                if let Some(mut file) = file.try_lock_for(LOCK_TIMEOUT) {
+                    let _ = file.write_all(line.as_bytes());
+                }
             }
             None => eprint!("{line}"),
         }
     }
 
     fn flush(&self) {
-        if let Some(file) = &self.file {
-            let _ = file.lock().flush();
+        if let Some(file) = &self.file
+            && let Some(mut file) = file.try_lock_for(LOCK_TIMEOUT)
+        {
+            let _ = file.flush();
         }
     }
 }
 
 pub fn init() {
+    START.get_or_init(Instant::now);
     let level = match std::env::var("SIDEGLOW_LOG").as_deref() {
         Ok("trace") => LevelFilter::Trace,
         Ok("debug") => LevelFilter::Debug,
@@ -56,7 +73,9 @@ pub fn init() {
     } else {
         crate::config::store::app_dir().and_then(|dir| {
             std::fs::create_dir_all(&dir).ok()?;
-            std::fs::File::create(dir.join("sideglow.log")).ok()
+            // Keep the log of the previous run: it is the one that explains a crash.
+            let _ = std::fs::rename(dir.join(LOG_FILE), dir.join(OLD_LOG_FILE));
+            std::fs::File::create(dir.join(LOG_FILE)).ok()
         })
     };
     let logger = Logger {
@@ -66,4 +85,30 @@ pub fn init() {
     if log::set_boxed_logger(Box::new(logger)).is_ok() {
         log::set_max_level(level);
     }
+    install_panic_hook();
+}
+
+/// Release builds abort on panic and have no console, so without this a crash leaves
+/// nothing behind. The hook logs the panic with a backtrace and tells the user.
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let thread = std::thread::current();
+        let name = thread.name().unwrap_or("unnamed");
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        log::error!("panic in thread '{name}': {info}\n{backtrace}");
+        log::logger().flush();
+
+        if !cfg!(debug_assertions) {
+            let log_hint = crate::config::store::app_dir()
+                .map(|dir| format!("\n\nLog: {}", dir.join(LOG_FILE).display()))
+                .unwrap_or_default();
+            let message = format!("SideGlow crashed.\n\n{info}{log_hint}");
+            // On its own thread: a panic on the UI thread may be inside a window procedure,
+            // and a message box there would re-enter it.
+            let _ = std::thread::Builder::new()
+                .name("sideglow-crash-dialog".into())
+                .spawn(move || crate::error_dialog::show(&message))
+                .map(|dialog| dialog.join());
+        }
+    }));
 }
