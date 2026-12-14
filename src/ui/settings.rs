@@ -6,7 +6,7 @@ use crate::config::{
     LookConfig, MonitorId, OPACITY_RANGE, OutputConfig, SATURATION_RANGE, SEGMENTS_RANGE,
     SMOOTHING_RANGE, STRIDE_RANGE, SegmentMapping, ZONE_DEPTH_RANGE,
 };
-use crate::display::layout::{ResolvedOutput, new_manual_output, source_monitors};
+use crate::display::layout::{ResolvedOutput, is_duplicate, new_manual_output, source_monitors};
 use crate::display::{MonitorInfo, PxRect};
 use crate::glow::bus::ColorBus;
 use crate::glow::color::{adjust, to_color32};
@@ -324,6 +324,9 @@ fn outputs_section(
         ui.label("No outputs. Connect a monitor next to a captured one, or add one manually.");
     }
 
+    let duplicates: Vec<bool> = (0..outputs.len())
+        .map(|index| is_duplicate(outputs, index))
+        .collect();
     for (index, output) in outputs.iter_mut().enumerate() {
         let connected = [&output.source, &output.target]
             .iter()
@@ -336,6 +339,9 @@ fn outputs_section(
         );
         if !connected {
             title.push_str(" (disconnected)");
+        }
+        if duplicates[index] {
+            title.push_str(" (duplicate, ignored)");
         }
 
         ui.horizontal(|ui| {
@@ -363,7 +369,8 @@ fn outputs_section(
     if manual {
         ui.horizontal(|ui| {
             if ui.button("Add output").on_hover_text(help::ADD).clicked() {
-                outputs.push(new_manual_output(monitors));
+                let output = new_manual_output(monitors, outputs);
+                outputs.push(output);
             }
             if ui
                 .button("Detect from layout")
