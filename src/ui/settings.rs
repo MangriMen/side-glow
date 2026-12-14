@@ -2,10 +2,11 @@
 
 use crate::capture::SessionStatus;
 use crate::config::{
-    CaptureConfig, Config, Edge, FPS_RANGE, GLOW_SPREAD_RANGE, GlowMode, LookConfig, MonitorId,
-    OutputConfig, SEGMENTS_RANGE, STRIDE_RANGE, SegmentMapping, ZONE_DEPTH_RANGE,
+    BRIGHTNESS_RANGE, CaptureConfig, Config, Edge, FPS_RANGE, GLOW_SPREAD_RANGE, GlowMode,
+    LookConfig, MonitorId, OPACITY_RANGE, OutputConfig, SATURATION_RANGE, SEGMENTS_RANGE,
+    SMOOTHING_RANGE, STRIDE_RANGE, SegmentMapping, ZONE_DEPTH_RANGE,
 };
-use crate::display::layout::{ResolvedOutput, source_monitors};
+use crate::display::layout::{ResolvedOutput, new_manual_output, source_monitors};
 use crate::display::{MonitorInfo, PxRect};
 use crate::glow::bus::ColorBus;
 use crate::glow::color::{adjust, to_color32};
@@ -109,18 +110,24 @@ fn look_section(ui: &mut egui::Ui, look: &mut LookConfig) {
     slider(
         ui,
         &mut look.brightness,
-        0.0..=2.0,
+        BRIGHTNESS_RANGE,
         "Brightness",
         help::BRIGHTNESS,
     );
     slider(
         ui,
         &mut look.saturation,
-        0.0..=2.0,
+        SATURATION_RANGE,
         "Saturation",
         help::SATURATION,
     );
-    slider(ui, &mut look.opacity, 0.0..=1.0, "Opacity", help::OPACITY);
+    slider(
+        ui,
+        &mut look.opacity,
+        OPACITY_RANGE,
+        "Opacity",
+        help::OPACITY,
+    );
     slider(
         ui,
         &mut look.glow_spread,
@@ -129,7 +136,7 @@ fn look_section(ui: &mut egui::Ui, look: &mut LookConfig) {
         help::GLOW_SPREAD,
     );
     ui.add(
-        egui::Slider::new(&mut look.smoothing_ms, 0.0..=2000.0)
+        egui::Slider::new(&mut look.smoothing_ms, SMOOTHING_RANGE)
             .text("Smoothing")
             .suffix(" ms"),
     )
@@ -264,7 +271,7 @@ fn monitor_map(
             .interact_pointer_pos()
             .and_then(|pos| monitors.iter().find(|m| to_screen(&m.rect).contains(pos)));
         if let Some(monitor) = clicked {
-            toggle_source(config, &sources, &monitor.id);
+            config.toggle_source(&sources, &monitor.id);
         }
     }
 }
@@ -290,19 +297,6 @@ fn edge_strip(rect: Rect, edge: Edge, a: f32, b: f32, thickness: f32) -> Rect {
             rect.bottom() - thickness..=rect.bottom(),
         ),
     }
-}
-
-fn toggle_source(config: &mut Config, current: &[MonitorId], id: &MonitorId) {
-    let mut sources = current.to_vec();
-    if let Some(index) = sources.iter().position(|s| s.matches(id)) {
-        if sources.len() == 1 {
-            return; // Keep at least one captured monitor.
-        }
-        sources.remove(index);
-    } else {
-        sources.push(id.clone());
-    }
-    config.sources = sources;
 }
 
 fn outputs_section(
@@ -377,18 +371,6 @@ fn outputs_section(
         });
     }
     action
-}
-
-fn new_manual_output(monitors: &[MonitorInfo]) -> OutputConfig {
-    let source = monitors.iter().find(|m| m.is_primary).or(monitors.first());
-    let target = monitors
-        .iter()
-        .find(|m| Some(m.handle) != source.map(|s| s.handle));
-    OutputConfig {
-        source: source.map(|m| m.id.clone()).unwrap_or_default(),
-        target: target.map(|m| m.id.clone()).unwrap_or_default(),
-        ..Default::default()
-    }
 }
 
 fn link_editor(
@@ -466,7 +448,13 @@ fn output_editor(
         ZONE_DEPTH_RANGE,
     );
     if output.mode == GlowMode::Overlay {
-        override_slider(ui, "Opacity", &mut output.opacity, look.opacity, 0.0..=1.0);
+        override_slider(
+            ui,
+            "Opacity",
+            &mut output.opacity,
+            look.opacity,
+            OPACITY_RANGE,
+        );
     }
     override_slider(
         ui,
@@ -480,7 +468,7 @@ fn output_editor(
         "Brightness",
         &mut output.brightness,
         look.brightness,
-        0.0..=2.0,
+        BRIGHTNESS_RANGE,
     );
 }
 

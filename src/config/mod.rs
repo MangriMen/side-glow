@@ -13,6 +13,10 @@ pub const STRIDE_RANGE: std::ops::RangeInclusive<u32> = 1..=64;
 pub const SEGMENTS_RANGE: std::ops::RangeInclusive<u32> = 1..=64;
 pub const ZONE_DEPTH_RANGE: std::ops::RangeInclusive<u32> = 8..=1000;
 pub const GLOW_SPREAD_RANGE: std::ops::RangeInclusive<f32> = 0.01..=0.5;
+pub const BRIGHTNESS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2.0;
+pub const SATURATION_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2.0;
+pub const OPACITY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+pub const SMOOTHING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2000.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -52,6 +56,21 @@ impl Config {
         for output in &mut self.outputs {
             output.sanitize();
         }
+    }
+
+    /// Adds `id` to the captured monitors, or removes it. `current` is the effective list
+    /// (the primary monitor when `sources` is empty). The last monitor can't be removed.
+    pub fn toggle_source(&mut self, current: &[MonitorId], id: &MonitorId) {
+        let mut sources = current.to_vec();
+        if let Some(index) = sources.iter().position(|s| s.matches(id)) {
+            if sources.len() == 1 {
+                return;
+            }
+            sources.remove(index);
+        } else {
+            sources.push(id.clone());
+        }
+        self.sources = sources;
     }
 
     fn migrate(&mut self) {
@@ -131,16 +150,11 @@ impl Default for LookConfig {
 
 impl LookConfig {
     fn sanitize(&mut self) {
-        self.brightness = clamp_f32(self.brightness, 0.0, 2.0, 1.0);
-        self.saturation = clamp_f32(self.saturation, 0.0, 2.0, 1.0);
-        self.smoothing_ms = clamp_f32(self.smoothing_ms, 0.0, 2000.0, 150.0);
-        self.glow_spread = clamp_f32(
-            self.glow_spread,
-            *GLOW_SPREAD_RANGE.start(),
-            *GLOW_SPREAD_RANGE.end(),
-            0.08,
-        );
-        self.opacity = clamp_f32(self.opacity, 0.0, 1.0, 1.0);
+        self.brightness = clamp_to(self.brightness, &BRIGHTNESS_RANGE, 1.0);
+        self.saturation = clamp_to(self.saturation, &SATURATION_RANGE, 1.0);
+        self.smoothing_ms = clamp_to(self.smoothing_ms, &SMOOTHING_RANGE, 150.0);
+        self.glow_spread = clamp_to(self.glow_spread, &GLOW_SPREAD_RANGE, 0.08);
+        self.opacity = clamp_to(self.opacity, &OPACITY_RANGE, 1.0);
     }
 }
 
@@ -323,16 +337,11 @@ impl OutputConfig {
         self.zone_depth_px = self
             .zone_depth_px
             .map(|d| clamp_range(d, &ZONE_DEPTH_RANGE));
-        self.opacity = self.opacity.map(|o| clamp_f32(o, 0.0, 1.0, 1.0));
-        self.glow_spread = self.glow_spread.map(|d| {
-            clamp_f32(
-                d,
-                *GLOW_SPREAD_RANGE.start(),
-                *GLOW_SPREAD_RANGE.end(),
-                0.08,
-            )
-        });
-        self.brightness = self.brightness.map(|b| clamp_f32(b, 0.0, 2.0, 1.0));
+        self.opacity = self.opacity.map(|o| clamp_to(o, &OPACITY_RANGE, 1.0));
+        self.glow_spread = self
+            .glow_spread
+            .map(|d| clamp_to(d, &GLOW_SPREAD_RANGE, 0.08));
+        self.brightness = self.brightness.map(|b| clamp_to(b, &BRIGHTNESS_RANGE, 1.0));
     }
 }
 
@@ -367,9 +376,9 @@ fn clamp_range(value: u32, range: &std::ops::RangeInclusive<u32>) -> u32 {
     value.clamp(*range.start(), *range.end())
 }
 
-fn clamp_f32(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
+fn clamp_to(value: f32, range: &std::ops::RangeInclusive<f32>, fallback: f32) -> f32 {
     if value.is_finite() {
-        value.clamp(min, max)
+        value.clamp(*range.start(), *range.end())
     } else {
         fallback
     }
@@ -440,5 +449,29 @@ mod tests {
         };
         assert!(a.matches(&renumbered));
         assert!(!a.matches(&other));
+    }
+
+    fn id(path: &str) -> MonitorId {
+        MonitorId {
+            device_path: path.into(),
+            device_name: String::new(),
+            name: String::new(),
+        }
+    }
+
+    #[test]
+    fn toggle_source_adds_removes_and_keeps_the_last() {
+        let mut config = Config::default();
+        let (a, b) = (id("a"), id("b"));
+
+        config.toggle_source(std::slice::from_ref(&a), &b);
+        assert_eq!(config.sources, vec![a.clone(), b.clone()]);
+
+        config.toggle_source(&[a.clone(), b.clone()], &a);
+        assert_eq!(config.sources, vec![b.clone()]);
+
+        // The only captured monitor stays.
+        config.toggle_source(std::slice::from_ref(&b), &b);
+        assert_eq!(config.sources, vec![b]);
     }
 }

@@ -222,6 +222,20 @@ pub fn zone_rect(output: &ResolvedOutput) -> PxRect {
     rect
 }
 
+/// A fresh manual output: the primary monitor as the source and the first other monitor
+/// as the target.
+pub fn new_manual_output(monitors: &[MonitorInfo]) -> OutputConfig {
+    let source = monitors.iter().find(|m| m.is_primary).or(monitors.first());
+    let target = monitors
+        .iter()
+        .find(|m| Some(m.handle) != source.map(|s| s.handle));
+    OutputConfig {
+        source: source.map(|m| m.id.clone()).unwrap_or_default(),
+        target: target.map(|m| m.id.clone()).unwrap_or_default(),
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,6 +253,20 @@ mod tests {
             scale: 1.0,
             is_primary: primary,
         }
+    }
+
+    #[test]
+    fn manual_output_links_primary_to_another_monitor() {
+        let left = monitor("A", PxRect::new(-1920, 0, 1920, 1080), false);
+        let main = monitor("B", PxRect::new(0, 0, 1920, 1080), true);
+        let output = new_manual_output(&[left.clone(), main.clone()]);
+        assert_eq!(output.source, main.id);
+        assert_eq!(output.target, left.id);
+
+        // A single monitor has nothing to link to.
+        let output = new_manual_output(std::slice::from_ref(&main));
+        assert_eq!(output.source, main.id);
+        assert_eq!(output.target, MonitorId::default());
     }
 
     fn links(outputs: &[OutputConfig]) -> Vec<(String, Edge)> {
