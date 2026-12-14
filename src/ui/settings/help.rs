@@ -48,6 +48,8 @@ pub const ADD: &str = "Add an output to configure by hand.";
 pub const ADD_NONE: &str = "Every edge of the main monitor is linked to every other monitor \
     already.";
 pub const REMOVE: &str = "Delete this output.";
+pub const FORGET: &str = "Delete this output and its settings. The monitor isn't connected \
+    now; if it comes back, the automatic layout creates a fresh output for it.";
 pub const DETECT: &str = "Replace the outputs with what the automatic layout would \
     create, once.";
 

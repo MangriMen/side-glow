@@ -58,7 +58,16 @@ pub fn outputs_section(
                 .show(ui, |ui| {
                     if manual {
                         link_editor(ui, index, output, monitors);
-                        if ui.button("Remove").on_hover_text(help::REMOVE).clicked() {
+                    }
+                    // An output of a monitor that is gone can be forgotten in the automatic
+                    // layout too, otherwise it would stay in the list for good.
+                    if manual || !connected {
+                        let (label, hint) = if connected {
+                            ("Remove", help::REMOVE)
+                        } else {
+                            ("Forget", help::FORGET)
+                        };
+                        if ui.button(label).on_hover_text(hint).clicked() {
                             remove = Some(index);
                         }
                         ui.separator();
