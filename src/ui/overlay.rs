@@ -3,14 +3,14 @@
 use crate::display::PxRect;
 use eframe::egui::{self, ViewportBuilder, ViewportCommand};
 use std::sync::atomic::{AtomicBool, Ordering};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetWindowThreadProcessId, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
-    WDA_NONE,
+    FindWindowExW, GetWindowRect, GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetWindowDisplayAffinity, SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
 };
 use windows::core::HSTRING;
 
@@ -63,9 +63,60 @@ pub struct OverlayState {
     /// The window handle once found, and the capture exclusion last applied to it.
     hwnd: Option<isize>,
     hidden: Option<bool>,
+    native_for: Option<PxRect>,
+    native_attempts: u32,
 }
 
 impl OverlayState {
+    /// Compares the real window rectangle with the wanted one and moves the window there.
+    /// The egui view of the position can be off (after a monitor was reconnected, windows
+    /// were seen 8 px larger on every side, spilling onto the neighbouring monitor).
+    /// Returns whether the window was moved.
+    fn place_natively(&mut self, hwnd: HWND, title: &str, rect: PxRect) -> bool {
+        if self.native_for != Some(rect) {
+            self.native_for = Some(rect);
+            self.native_attempts = 0;
+        }
+        if self.native_attempts >= MAX_PLACEMENT_ATTEMPTS {
+            return false;
+        }
+        let mut actual = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut actual) }.is_err() {
+            return false;
+        }
+        let close = |a: i32, b: i32| (a - b).abs() <= 1;
+        if close(actual.left, rect.left)
+            && close(actual.top, rect.top)
+            && close(actual.right, rect.right)
+            && close(actual.bottom, rect.bottom)
+        {
+            return false;
+        }
+        self.native_attempts += 1;
+        log::info!(
+            "'{title}' is at ({},{})-({},{}), moving it to {rect:?}",
+            actual.left,
+            actual.top,
+            actual.right,
+            actual.bottom
+        );
+        let moved = unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                rect.left,
+                rect.top,
+                rect.width(),
+                rect.height(),
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+        if let Err(err) = &moved {
+            log::warn!("cannot move '{title}': {err}");
+        }
+        moved.is_ok()
+    }
+
     /// Called from inside the window's own viewport pass.
     ///
     /// egui positions are in points of the window's current monitor, which is ambiguous
@@ -85,6 +136,9 @@ impl OverlayState {
             if self.hidden != Some(hide) {
                 self.hidden = Some(hide);
                 apply_capture_exclusion(HWND(hwnd as *mut std::ffi::c_void), title, hide);
+            }
+            if self.place_natively(HWND(hwnd as *mut std::ffi::c_void), title, rect) {
+                ctx.request_repaint();
             }
         }
 
