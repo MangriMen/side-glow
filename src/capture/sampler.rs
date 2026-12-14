@@ -16,9 +16,22 @@ use windows::Win32::Graphics::Dxgi::Common::{
 ///
 /// Only the zone is copied, not the whole frame, and the staging texture is created once
 /// per zone size instead of on every frame.
+///
+/// Sampling is split in two so a frame's zones can all be copied before the first one is
+/// read: `Map` waits for the GPU to finish the copy, and waiting after every zone would
+/// serialize the copies.
 #[derive(Default)]
 pub struct ZoneSampler {
     staging: Option<Staging>,
+    /// Layout of the zone copied by the last `copy_zone`, until it is read.
+    copied: Option<CopiedZone>,
+}
+
+#[derive(Clone, Copy)]
+struct CopiedZone {
+    width: u32,
+    height: u32,
+    order: ChannelOrder,
 }
 
 struct Staging {
@@ -32,17 +45,15 @@ struct Staging {
 pub type Zone = (u32, u32, u32, u32);
 
 impl ZoneSampler {
-    #[allow(clippy::too_many_arguments)]
-    pub fn sample(
+    /// Queues the copy of `zone` of `frame` into the staging texture.
+    pub fn copy_zone(
         &mut self,
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
         frame: &ID3D11Texture2D,
         zone: Zone,
-        along_y: bool,
-        spans: &[(f32, f32)],
-        stride: u32,
-    ) -> Result<Vec<Rgb>> {
+    ) -> Result<()> {
+        self.copied = None;
         let (x0, y0, x1, y1) = zone;
         let (width, height) = (x1 - x0, y1 - y0);
 
@@ -60,9 +71,32 @@ impl ZoneSampler {
             bottom: y1,
             back: 1,
         };
+        unsafe { context.CopySubresourceRegion(staging, 0, 0, 0, 0, frame, 0, Some(&region)) };
+        self.copied = Some(CopiedZone {
+            width,
+            height,
+            order,
+        });
+        Ok(())
+    }
+
+    /// Reads back and averages the zone queued by the last `copy_zone`, waiting for the GPU
+    /// if it hasn't finished the copy yet.
+    pub fn read(
+        &mut self,
+        context: &ID3D11DeviceContext,
+        along_y: bool,
+        spans: &[(f32, f32)],
+        stride: u32,
+    ) -> Result<Vec<Rgb>> {
+        let CopiedZone {
+            width,
+            height,
+            order,
+        } = self.copied.take().context("no zone was copied")?;
+        let staging = &self.staging.as_ref().context("no staging texture")?.texture;
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         unsafe {
-            context.CopySubresourceRegion(staging, 0, 0, 0, 0, frame, 0, Some(&region));
             context
                 .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
                 .context("mapping staging texture")?;
