@@ -323,7 +323,6 @@ fn outputs_section(
         let connected = [&output.source, &output.target]
             .iter()
             .all(|id| monitors.iter().any(|m| m.id.matches(id)));
-        // Plain ASCII: egui's default fonts have no arrows.
         let mut title = format!(
             "{}: {} edge of {}",
             output.target.display_name(),
