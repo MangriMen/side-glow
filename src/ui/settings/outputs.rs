@@ -74,8 +74,12 @@ pub fn outputs_section(
 
     if manual {
         ui.horizontal(|ui| {
-            if ui.button("Add output").on_hover_text(help::ADD).clicked() {
-                let output = new_manual_output(monitors, outputs);
+            let free = new_manual_output(monitors, outputs);
+            let add = ui
+                .add_enabled(free.is_some(), egui::Button::new("Add output"))
+                .on_hover_text(help::ADD)
+                .on_disabled_hover_text(help::ADD_NONE);
+            if let (true, Some(output)) = (add.clicked(), free) {
                 outputs.push(output);
             }
             if ui

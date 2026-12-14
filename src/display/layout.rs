@@ -234,33 +234,34 @@ pub fn is_duplicate(outputs: &[OutputConfig], index: usize) -> bool {
 
 /// A fresh manual output: the primary monitor as the source and another monitor as the
 /// target, on the first edge that isn't linked yet.
-pub fn new_manual_output(monitors: &[MonitorInfo], existing: &[OutputConfig]) -> OutputConfig {
-    let source = monitors.iter().find(|m| m.is_primary).or(monitors.first());
-    let id_of = |m: Option<&MonitorInfo>| m.map(|m| m.id.clone()).unwrap_or_default();
-    let mut fallback = None;
-    for target in monitors
+/// The edge that touches the target is tried first. `None` when every link exists already
+/// or there is no other monitor.
+pub fn new_manual_output(
+    monitors: &[MonitorInfo],
+    existing: &[OutputConfig],
+) -> Option<OutputConfig> {
+    let source = monitors
         .iter()
-        .filter(|m| Some(m.handle) != source.map(|s| s.handle))
-    {
-        for edge in Edge::ALL {
+        .find(|m| m.is_primary)
+        .or(monitors.first())?;
+    for target in monitors.iter().filter(|m| m.handle != source.handle) {
+        let facing = adjacent_edge(&source.rect, &target.rect);
+        let edges = facing
+            .into_iter()
+            .chain(Edge::ALL.into_iter().filter(|&e| Some(e) != facing));
+        for edge in edges {
             let output = OutputConfig {
-                source: id_of(source),
+                source: source.id.clone(),
                 target: target.id.clone(),
                 source_edge: edge,
                 ..Default::default()
             };
             if !existing.iter().any(|o| o.key() == output.key()) {
-                return output;
+                return Some(output);
             }
-            fallback.get_or_insert(output);
         }
     }
-    // Everything is linked already (or there is nothing to link to); the duplicate is
-    // shown as such in the list.
-    fallback.unwrap_or_else(|| OutputConfig {
-        source: id_of(source),
-        ..Default::default()
-    })
+    None
 }
 
 #[cfg(test)]
@@ -287,17 +288,19 @@ mod tests {
         let left = monitor("A", PxRect::new(-1920, 0, 1920, 1080), false);
         let main = monitor("B", PxRect::new(0, 0, 1920, 1080), true);
         let monitors = [left.clone(), main.clone()];
-        let first = new_manual_output(&monitors, &[]);
+        let first = new_manual_output(&monitors, &[]).unwrap();
         assert_eq!(first.source, main.id);
         assert_eq!(first.target, left.id);
+        // The edge facing the target comes first.
+        assert_eq!(first.source_edge, Edge::Left);
 
         // The next one takes a free edge instead of duplicating the link.
-        let second = new_manual_output(&monitors, std::slice::from_ref(&first));
+        let second = new_manual_output(&monitors, std::slice::from_ref(&first)).unwrap();
         assert_eq!(second.target, left.id);
         assert_ne!(second.source_edge, first.source_edge);
         assert_ne!(second.key(), first.key());
 
-        // With every edge taken, a duplicate is unavoidable.
+        // With every edge taken, there is nothing left to add.
         let all: Vec<_> = Edge::ALL
             .iter()
             .map(|&source_edge| OutputConfig {
@@ -305,12 +308,10 @@ mod tests {
                 ..first.clone()
             })
             .collect();
-        assert_eq!(new_manual_output(&monitors, &all).target, left.id);
+        assert!(new_manual_output(&monitors, &all).is_none());
 
         // A single monitor has nothing to link to.
-        let output = new_manual_output(std::slice::from_ref(&main), &[]);
-        assert_eq!(output.source, main.id);
-        assert_eq!(output.target, MonitorId::default());
+        assert!(new_manual_output(std::slice::from_ref(&main), &[]).is_none());
     }
 
     fn links(outputs: &[OutputConfig]) -> Vec<(String, Edge)> {

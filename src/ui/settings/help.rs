@@ -45,6 +45,8 @@ pub const SOURCE: &str = "The monitor whose picture is sampled.";
 pub const EDGE: &str = "Which edge of the captured monitor is sampled.";
 pub const TARGET: &str = "The monitor that shows the glow.";
 pub const ADD: &str = "Add an output to configure by hand.";
+pub const ADD_NONE: &str = "Every edge of the main monitor is linked to every other monitor \
+    already.";
 pub const REMOVE: &str = "Delete this output.";
 pub const DETECT: &str = "Replace the outputs with what the automatic layout would \
     create, once.";
