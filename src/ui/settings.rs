@@ -74,12 +74,26 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
             if ui.button(pause_label).on_hover_text(help::PAUSE).clicked() {
                 action = Some(SettingsAction::TogglePause);
             }
-            if ui
+            // A first click asks, so the outputs and all tuning aren't lost to a misclick.
+            let confirm_id = ui.id().with("confirm-reset");
+            let confirming = ui.data(|d| d.get_temp::<bool>(confirm_id)).unwrap_or(false);
+            if confirming {
+                if ui
+                    .button("Really reset?")
+                    .on_hover_text(help::RESET)
+                    .clicked()
+                {
+                    action = Some(SettingsAction::ResetDefaults);
+                    ui.data_mut(|d| d.remove::<bool>(confirm_id));
+                } else if ui.button("Cancel").clicked() {
+                    ui.data_mut(|d| d.remove::<bool>(confirm_id));
+                }
+            } else if ui
                 .button("Reset to defaults")
                 .on_hover_text(help::RESET)
                 .clicked()
             {
-                action = Some(SettingsAction::ResetDefaults);
+                ui.data_mut(|d| d.insert_temp(confirm_id, true));
             }
             if ui.button("Quit").on_hover_text(help::QUIT).clicked() {
                 action = Some(SettingsAction::Quit);
