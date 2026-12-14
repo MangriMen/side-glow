@@ -8,15 +8,15 @@ use crate::glow::bus::ColorBus;
 use crate::glow::glow_viewport_id;
 use crate::instance::Primary;
 use crate::ui::glow_window::{GlowSpec, GlowWindow};
+use crate::ui::overlay::set_hide_from_capture;
 use crate::ui::settings::{self, SettingsAction, SettingsView};
 use crate::ui::tray::{Tray, TrayCommand};
 use crate::ui::zone_preview::{PreviewSpec, ZonePreview};
 use eframe::egui::{self, ViewportCommand, ViewportId};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-const MONITOR_POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// eframe shows the root window after its first frame, so it is hidden again for a few.
 const STARTUP_HIDE_FRAMES: u64 = 3;
 
@@ -31,7 +31,7 @@ pub struct SideGlowApp {
     config: Config,
     store: ConfigStore,
     monitors: Vec<MonitorInfo>,
-    monitors_polled: Instant,
+    monitor_watcher: display::MonitorWatcher,
     layout_inputs: Option<LayoutInputs>,
     outputs: Vec<ResolvedOutput>,
     bus: Arc<ColorBus>,
@@ -66,12 +66,16 @@ impl SideGlowApp {
         let bus = Arc::new(ColorBus::new(ctx.clone()));
         let monitors = display::enumerate_monitors();
         log::info!("monitors: {}", describe(&monitors));
+        let monitor_wake = ctx.clone();
+        let monitor_watcher = display::MonitorWatcher::start(monitors.clone(), move || {
+            monitor_wake.request_repaint_of(ViewportId::ROOT);
+        });
 
         Ok(Self {
             config,
             store,
             monitors,
-            monitors_polled: Instant::now(),
+            monitor_watcher,
             layout_inputs: None,
             outputs: Vec::new(),
             capture: CaptureService::new(bus.clone()),
@@ -157,12 +161,7 @@ impl SideGlowApp {
     }
 
     fn refresh_monitors(&mut self) {
-        if self.monitors_polled.elapsed() < MONITOR_POLL_INTERVAL {
-            return;
-        }
-        self.monitors_polled = Instant::now();
-        let monitors = display::enumerate_monitors();
-        if monitors != self.monitors {
+        if let Some(monitors) = self.monitor_watcher.take_change() {
             log::info!("monitor configuration changed: {}", describe(&monitors));
             self.monitors = monitors;
         }
@@ -193,10 +192,20 @@ impl SideGlowApp {
         let wake = self.capture.sync(&plans);
         self.bus.retain(|key| active.iter().any(|o| o.key == key));
 
+        // Overlays apply the setting in their own pass, so they need waking when it changes.
+        if set_hide_from_capture(self.config.hide_from_capture) {
+            for &key in self.glows.keys() {
+                ctx.request_repaint_of(glow_viewport_id(key));
+            }
+            for preview in self.previews.values() {
+                preview.request_repaint(ctx);
+            }
+        }
+
         // Windows that are not shown in this pass are closed by egui.
         let mut glows = HashMap::with_capacity(active.len());
         for output in active {
-            let spec = GlowSpec::new(output, &self.config.look);
+            let spec = GlowSpec::new(output, &self.config.look, self.config.capture.target_fps);
             let window = match self.glows.remove(&output.key) {
                 Some(mut window) => {
                     if window.set_spec(spec) {
@@ -246,12 +255,10 @@ impl eframe::App for SideGlowApp {
 
         let capture_wake = self.sync_outputs(ctx);
         let save_wake = self.store.tick(&self.config);
-        let poll_wake = MONITOR_POLL_INTERVAL.saturating_sub(self.monitors_polled.elapsed());
-        let wake = [capture_wake, save_wake]
-            .into_iter()
-            .flatten()
-            .fold(poll_wake, Duration::min);
-        ctx.request_repaint_after(wake);
+        // Everything else (colors, tray, monitors) wakes the UI itself.
+        if let Some(wake) = [capture_wake, save_wake].into_iter().flatten().min() {
+            ctx.request_repaint_after(wake);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
