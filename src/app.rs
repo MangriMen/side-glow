@@ -5,11 +5,12 @@ use crate::display::layout::{self, ResolvedOutput};
 use crate::display::{self, MonitorInfo};
 use crate::glow::bus::ColorBus;
 use crate::glow::glow_viewport_id;
+use crate::instance::Primary;
 use crate::ui::glow_window::{GlowSpec, GlowWindow};
 use crate::ui::settings::{self, SettingsAction, SettingsView};
 use crate::ui::tray::{Tray, TrayCommand};
 use crate::ui::zone_preview::{PreviewSpec, ZonePreview};
-use eframe::egui::{self, ViewportCommand};
+use eframe::egui::{self, ViewportCommand, ViewportId};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -44,8 +45,20 @@ pub struct SideGlowApp {
 }
 
 impl SideGlowApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, icon: tray_icon::Icon) -> anyhow::Result<Self> {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        icon: tray_icon::Icon,
+        instance: Primary,
+    ) -> anyhow::Result<Self> {
         let ctx = &cc.egui_ctx;
+        let tray = Tray::new(icon, ctx)?;
+        // Starting SideGlow again opens the settings, like a click on the tray icon.
+        let show_settings = tray.command_sender();
+        let wake = ctx.clone();
+        instance.listen(move || {
+            let _ = show_settings.send(TrayCommand::ShowSettings);
+            wake.request_repaint_of(ViewportId::ROOT);
+        });
         let (store, config) = ConfigStore::load();
         let bus = Arc::new(ColorBus::new(ctx.clone()));
         let monitors = display::enumerate_monitors();
@@ -62,7 +75,7 @@ impl SideGlowApp {
             bus,
             glows: HashMap::new(),
             previews: HashMap::new(),
-            tray: Tray::new(icon, ctx)?,
+            tray,
             show_settings: false,
             shown_settings: None,
             paused: false,

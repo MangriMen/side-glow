@@ -1,6 +1,6 @@
 use anyhow::{Context as _, Result};
 use eframe::egui::{self, ViewportId};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -19,6 +19,7 @@ pub struct Tray {
     _icon: TrayIcon,
     pause_item: CheckMenuItem,
     commands: Receiver<TrayCommand>,
+    sender: Sender<TrayCommand>,
 }
 
 impl Tray {
@@ -47,6 +48,7 @@ impl Tray {
 
         let (sender, commands) = mpsc::channel();
         let menu_sender = sender.clone();
+        let icon_sender = sender.clone();
         let menu_ctx = ctx.clone();
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
             let command = match event.id.as_ref() {
@@ -67,7 +69,7 @@ impl Tray {
                 ..
             } = event
             {
-                let _ = sender.send(TrayCommand::ShowSettings);
+                let _ = icon_sender.send(TrayCommand::ShowSettings);
                 icon_ctx.request_repaint_of(ViewportId::ROOT);
             }
         }));
@@ -76,7 +78,13 @@ impl Tray {
             _icon: icon,
             pause_item,
             commands,
+            sender,
         })
+    }
+
+    /// For other sources of commands. The caller wakes the root viewport itself.
+    pub fn command_sender(&self) -> Sender<TrayCommand> {
+        self.sender.clone()
     }
 
     pub fn poll(&self) -> impl Iterator<Item = TrayCommand> + '_ {
