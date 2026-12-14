@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod autostart;
 mod capture;
 mod config;
 mod display;
 mod error_dialog;
 mod glow;
+mod instance;
 mod logging;
 mod ui;
 
@@ -17,10 +19,15 @@ const ICON_SIZE: u32 = 64;
 const ICON_RGBA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/icon.rgba"));
 
 fn main() {
+    // Before anything else: a second instance must not touch the log or the config.
+    let instance = match instance::acquire() {
+        instance::Instance::Primary(primary) => primary,
+        instance::Instance::AlreadyRunning => return,
+    };
     logging::init();
     log::info!("SideGlow {} starting", env!("CARGO_PKG_VERSION"));
 
-    if let Err(err) = run() {
+    if let Err(err) = run(instance) {
         log::error!("failed to start: {err}");
         let log_hint = config::store::app_dir()
             .map(|dir| format!("\n\nLog: {}", dir.join("sideglow.log").display()))
@@ -33,7 +40,7 @@ fn main() {
     }
 }
 
-fn run() -> eframe::Result<()> {
+fn run(instance: instance::Primary) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("SideGlow Settings")
@@ -55,7 +62,7 @@ fn run() -> eframe::Result<()> {
         Box::new(|cc| {
             ui::fonts::install(&cc.egui_ctx);
             let icon = tray_icon::Icon::from_rgba(ICON_RGBA.to_vec(), ICON_SIZE, ICON_SIZE)?;
-            Ok(Box::new(SideGlowApp::new(cc, icon)?))
+            Ok(Box::new(SideGlowApp::new(cc, icon, instance)?))
         }),
     )
 }

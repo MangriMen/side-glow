@@ -2,11 +2,13 @@
 
 use crate::display::PxRect;
 use eframe::egui::{self, ViewportBuilder, ViewportCommand};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
 };
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
+    FindWindowExW, GetWindowThreadProcessId, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
 };
 use windows::core::HSTRING;
 
@@ -16,6 +18,8 @@ const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
 
 /// Placement corrections to try before giving up (e.g. if Windows refuses the size).
 const MAX_PLACEMENT_ATTEMPTS: u32 = 8;
+/// Passes to look for the window of a new overlay before giving up on tuning it.
+const MAX_TUNE_ATTEMPTS: u32 = 5;
 
 pub fn overlay_builder(
     title: &str,
@@ -44,6 +48,7 @@ pub struct OverlayState {
     placed_for: Option<PxRect>,
     attempts: u32,
     tuned: bool,
+    tune_attempts: u32,
 }
 
 impl OverlayState {
@@ -53,10 +58,11 @@ impl OverlayState {
     /// with mixed DPI. So the actual physical rectangle is compared with the wanted one
     /// and corrected until they match.
     pub fn update(&mut self, ctx: &egui::Context, title: &str, rect: PxRect) {
-        if !self.tuned {
-            // Also mark it done on failure: retrying FindWindow every frame is not worth it.
-            self.tuned = true;
-            tune_window(title);
+        if !self.tuned && self.tune_attempts < MAX_TUNE_ATTEMPTS {
+            // The window may not exist yet on the first pass, so a miss is retried a few
+            // times (once per viewport pass) before giving up.
+            self.tune_attempts += 1;
+            self.tuned = tune_window(title, self.tune_attempts == MAX_TUNE_ATTEMPTS);
         }
 
         if self.placed_for != Some(rect) {
@@ -112,15 +118,18 @@ impl OverlayState {
 /// - turns off Windows 11's automatic corner rounding and accent border, which otherwise eat
 ///   a sliver of every edge on an undecorated window and leave whatever is behind it showing
 ///   through.
-fn tune_window(title: &str) {
-    let hwnd = match unsafe { FindWindowW(None, &HSTRING::from(title)) } {
-        Ok(hwnd) => hwnd,
-        Err(err) => {
-            log::warn!("cannot find window '{title}' to tune: {err}");
-            return;
+///
+/// Returns whether the window was found and the capture exclusion applied; `last_try` makes
+/// a miss worth a warning.
+fn tune_window(title: &str, last_try: bool) -> bool {
+    let Some(hwnd) = find_own_window(title) else {
+        if last_try {
+            log::warn!("cannot find window '{title}' to tune");
         }
+        return false;
     };
-    if let Err(err) = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) } {
+    let excluded = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) };
+    if let Err(err) = &excluded {
         log::warn!("cannot exclude '{title}' from capture: {err}");
     }
     let no_round = DWMWCP_DONOTROUND;
@@ -145,4 +154,22 @@ fn tune_window(title: &str) {
     } {
         log::warn!("cannot disable the accent border for '{title}': {err}");
     }
+    excluded.is_ok()
+}
+
+/// The top-level window with this title that belongs to this process.
+fn find_own_window(title: &str) -> Option<HWND> {
+    let title = HSTRING::from(title);
+    let own_pid = unsafe { GetCurrentProcessId() };
+    let mut after = None;
+    // Every window with the title is looked at; another program may use the same one.
+    while let Ok(hwnd) = unsafe { FindWindowExW(None, after, None, &title) } {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid == own_pid {
+            return Some(hwnd);
+        }
+        after = Some(hwnd);
+    }
+    None
 }

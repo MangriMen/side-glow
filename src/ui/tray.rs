@@ -1,12 +1,21 @@
 use anyhow::{Context as _, Result};
 use eframe::egui::{self, ViewportId};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 const SETTINGS_ID: &str = "settings";
 const PAUSE_ID: &str = "pause";
 const QUIT_ID: &str = "quit";
+const OPEN_CONFIG_ID: &str = "open-config";
+const OPEN_LOG_ID: &str = "open-log";
+
+/// Opens a folder or file in Explorer (the default app for a file).
+fn open_in_explorer(path: &std::path::Path) {
+    if let Err(err) = std::process::Command::new("explorer").arg(path).spawn() {
+        log::warn!("cannot open {}: {err}", path.display());
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayCommand {
@@ -19,6 +28,7 @@ pub struct Tray {
     _icon: TrayIcon,
     pause_item: CheckMenuItem,
     commands: Receiver<TrayCommand>,
+    sender: Sender<TrayCommand>,
 }
 
 impl Tray {
@@ -28,10 +38,15 @@ impl Tray {
         let settings_item = MenuItem::with_id(SETTINGS_ID, "Settings", true, None);
         let pause_item = CheckMenuItem::with_id(PAUSE_ID, "Pause", true, false, None);
         let quit_item = MenuItem::with_id(QUIT_ID, "Quit", true, None);
+        let config_item = MenuItem::with_id(OPEN_CONFIG_ID, "Open config folder", true, None);
+        let log_item = MenuItem::with_id(OPEN_LOG_ID, "Open log", true, None);
         let menu = Menu::new();
         menu.append_items(&[
             &settings_item,
             &pause_item,
+            &PredefinedMenuItem::separator(),
+            &config_item,
+            &log_item,
             &PredefinedMenuItem::separator(),
             &quit_item,
         ])
@@ -47,12 +62,23 @@ impl Tray {
 
         let (sender, commands) = mpsc::channel();
         let menu_sender = sender.clone();
+        let icon_sender = sender.clone();
         let menu_ctx = ctx.clone();
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
             let command = match event.id.as_ref() {
                 SETTINGS_ID => TrayCommand::ShowSettings,
                 PAUSE_ID => TrayCommand::TogglePause,
                 QUIT_ID => TrayCommand::Quit,
+                OPEN_CONFIG_ID | OPEN_LOG_ID => {
+                    if let Some(dir) = crate::config::store::app_dir() {
+                        open_in_explorer(&if event.id.as_ref() == OPEN_LOG_ID {
+                            dir.join("sideglow.log")
+                        } else {
+                            dir
+                        });
+                    }
+                    return;
+                }
                 _ => return,
             };
             let _ = menu_sender.send(command);
@@ -67,7 +93,7 @@ impl Tray {
                 ..
             } = event
             {
-                let _ = sender.send(TrayCommand::ShowSettings);
+                let _ = icon_sender.send(TrayCommand::ShowSettings);
                 icon_ctx.request_repaint_of(ViewportId::ROOT);
             }
         }));
@@ -76,7 +102,13 @@ impl Tray {
             _icon: icon,
             pause_item,
             commands,
+            sender,
         })
+    }
+
+    /// For other sources of commands. The caller wakes the root viewport itself.
+    pub fn command_sender(&self) -> Sender<TrayCommand> {
+        self.sender.clone()
     }
 
     pub fn poll(&self) -> impl Iterator<Item = TrayCommand> + '_ {
@@ -85,5 +117,11 @@ impl Tray {
 
     pub fn set_paused(&self, paused: bool) {
         self.pause_item.set_checked(paused);
+        let tooltip = if paused {
+            "SideGlow (paused)"
+        } else {
+            "SideGlow"
+        };
+        let _ = self._icon.set_tooltip(Some(tooltip));
     }
 }

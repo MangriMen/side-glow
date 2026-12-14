@@ -1,3 +1,4 @@
+use crate::autostart;
 use crate::capture::{CaptureService, plan_sources};
 use crate::config::store::ConfigStore;
 use crate::config::{Config, MonitorId, OutputKey};
@@ -5,11 +6,12 @@ use crate::display::layout::{self, ResolvedOutput};
 use crate::display::{self, MonitorInfo};
 use crate::glow::bus::ColorBus;
 use crate::glow::glow_viewport_id;
+use crate::instance::Primary;
 use crate::ui::glow_window::{GlowSpec, GlowWindow};
 use crate::ui::settings::{self, SettingsAction, SettingsView};
 use crate::ui::tray::{Tray, TrayCommand};
 use crate::ui::zone_preview::{PreviewSpec, ZonePreview};
-use eframe::egui::{self, ViewportCommand};
+use eframe::egui::{self, ViewportCommand, ViewportId};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -40,12 +42,26 @@ pub struct SideGlowApp {
     show_settings: bool,
     shown_settings: Option<bool>,
     paused: bool,
+    autostart: bool,
     quitting: bool,
 }
 
 impl SideGlowApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, icon: tray_icon::Icon) -> anyhow::Result<Self> {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        icon: tray_icon::Icon,
+        instance: Primary,
+    ) -> anyhow::Result<Self> {
         let ctx = &cc.egui_ctx;
+        autostart::refresh_path();
+        let tray = Tray::new(icon, ctx)?;
+        // Starting SideGlow again opens the settings, like a click on the tray icon.
+        let show_settings = tray.command_sender();
+        let wake = ctx.clone();
+        instance.listen(move || {
+            let _ = show_settings.send(TrayCommand::ShowSettings);
+            wake.request_repaint_of(ViewportId::ROOT);
+        });
         let (store, config) = ConfigStore::load();
         let bus = Arc::new(ColorBus::new(ctx.clone()));
         let monitors = display::enumerate_monitors();
@@ -62,10 +78,11 @@ impl SideGlowApp {
             bus,
             glows: HashMap::new(),
             previews: HashMap::new(),
-            tray: Tray::new(icon, ctx)?,
+            tray,
             show_settings: false,
             shown_settings: None,
             paused: false,
+            autostart: autostart::is_enabled(),
             quitting: false,
         })
     }
@@ -74,7 +91,11 @@ impl SideGlowApp {
         let commands: Vec<_> = self.tray.poll().collect();
         for command in commands {
             match command {
-                TrayCommand::ShowSettings => self.show_settings = true,
+                TrayCommand::ShowSettings => {
+                    // Task Manager can change it while the settings are closed.
+                    self.autostart = autostart::is_enabled();
+                    self.show_settings = true;
+                }
                 TrayCommand::TogglePause => self.set_paused(!self.paused),
                 TrayCommand::Quit => self.quit(ctx),
             }
@@ -90,6 +111,12 @@ impl SideGlowApp {
                 self.layout_inputs = None;
             }
             SettingsAction::DetectLayout => self.apply_layout(true),
+            SettingsAction::SetAutostart(enabled) => {
+                if let Err(err) = autostart::set_enabled(enabled) {
+                    log::warn!("cannot change the autostart: {err:#}");
+                }
+                self.autostart = autostart::is_enabled();
+            }
         }
     }
 
@@ -244,6 +271,7 @@ impl eframe::App for SideGlowApp {
                         status: &status,
                         bus: &self.bus,
                         paused: self.paused,
+                        autostart: self.autostart,
                         notice: self.store.notice(),
                     },
                 )
