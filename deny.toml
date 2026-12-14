@@ -1,0 +1,35 @@
+# Checked by `cargo deny check` in CI (see .github/workflows/deny.yml).
+
+[graph]
+# The app is Windows-only; without this the Linux-only GTK tree of tray-icon is checked too.
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+ignore = []
+
+[licenses]
+# Permissive licenses only. `self_cell` is "Apache-2.0 OR GPL-2.0-only", so Apache-2.0 covers it.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[bans]
+# Two versions of one crate are worth a look, but a transitive pin is not ours to fix.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
