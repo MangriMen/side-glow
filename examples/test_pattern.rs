@@ -4,6 +4,8 @@
 //! - static: fixed colors, nothing changes (SideGlow should be idle)
 //! - slow:   hues drifting across the screen (a calm scene)
 //! - fast:   a grid of random colors changing 30 times per second (busy video)
+//! - burst:  like fast for a few seconds, then freezes on the static colors and stops
+//!   redrawing. The glow must end up matching the frozen picture (the last frame is not lost).
 
 use eframe::egui::{self, Color32, Rect, ecolor::Hsva};
 use std::time::Duration;
@@ -13,18 +15,21 @@ enum Mode {
     Static,
     Slow,
     Fast,
+    Burst,
 }
 
 const GRID: (u32, u32) = (16, 9);
 const FAST_INTERVAL: Duration = Duration::from_millis(33);
+const BURST_SECONDS: f32 = 4.0;
 
 fn main() -> eframe::Result<()> {
     let mode = match std::env::args().nth(1).as_deref() {
         None | Some("static") => Mode::Static,
         Some("slow") => Mode::Slow,
         Some("fast") => Mode::Fast,
+        Some("burst") => Mode::Burst,
         Some(other) => {
-            eprintln!("unknown mode '{other}', expected static, slow or fast");
+            eprintln!("unknown mode '{other}', expected static, slow, fast or burst");
             std::process::exit(2);
         }
     };
@@ -44,13 +49,21 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "SideGlow test pattern",
         options,
-        Box::new(move |_| Ok(Box::new(Pattern { mode, tick: 0 }))),
+        Box::new(move |_| {
+            Ok(Box::new(Pattern {
+                mode,
+                tick: 0,
+                started: None,
+            }))
+        }),
     )
 }
 
 struct Pattern {
     mode: Mode,
     tick: u64,
+    /// Time of the first frame, for `Burst`.
+    started: Option<f32>,
 }
 
 impl eframe::App for Pattern {
@@ -58,6 +71,8 @@ impl eframe::App for Pattern {
         fit_to_monitor(ui.ctx());
         let rect = ui.max_rect();
         let time = ui.input(|i| i.time) as f32;
+        let start = *self.started.get_or_insert(time);
+        let frozen = self.mode == Mode::Burst && time - start >= BURST_SECONDS;
         let (cols, rows) = GRID;
         for row in 0..rows {
             for col in 0..cols {
@@ -81,6 +96,8 @@ impl eframe::App for Pattern {
                         Hsva::new(hue, 0.8, 0.8, 1.0).into()
                     }
                     Mode::Fast => random_color(self.tick, row * cols + col),
+                    Mode::Burst if frozen => static_color(col, cols),
+                    Mode::Burst => random_color(self.tick, row * cols + col),
                 };
                 ui.painter().rect_filled(cell, 0.0, color);
             }
@@ -92,6 +109,14 @@ impl eframe::App for Pattern {
             Mode::Fast => {
                 self.tick += 1;
                 ui.ctx().request_repaint_after(FAST_INTERVAL);
+            }
+            // The frame that shows the frozen picture is the last one drawn.
+            Mode::Burst if frozen => {}
+            Mode::Burst => {
+                self.tick += 1;
+                let left = (BURST_SECONDS - (time - start)).max(0.0);
+                ui.ctx()
+                    .request_repaint_after(FAST_INTERVAL.min(Duration::from_secs_f32(left)));
             }
         }
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {

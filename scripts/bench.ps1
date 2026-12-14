@@ -21,32 +21,51 @@ param(
     [string[]] $Modes = @('static', 'slow', 'fast'),
     [int] $Seconds = 12,
     [int] $Warmup = 5,
-    [int] $Rounds = 1
+    [int] $Rounds = 1,
+    # A fixed config for every run, so the results don't depend on (or change) your own
+    # settings. Needs a build that understands --config; older builds use your config.
+    [string] $Config = (Join-Path $env:TEMP 'sideglow-bench.toml')
 )
 
 $ErrorActionPreference = 'Stop'
 
+# The composition of the glow windows is billed to the window manager, not to SideGlow, so
+# its load is part of what the glow costs.
+function Get-GpuAverage($samples, [int] $processId) {
+    if (-not $samples) { return [double]::NaN }
+    # Each sample has one value per engine instance; sum them per sample, then average.
+    ($samples | ForEach-Object {
+        ($_.CounterSamples | Where-Object { $_.Path -like "*pid_${processId}_*" } |
+            Measure-Object CookedValue -Sum).Sum
+    } | Measure-Object -Average).Average
+}
+
 function Measure-Run([string] $exe, [string] $mode) {
     $pattern = Start-Process -FilePath $Pattern -ArgumentList $mode -PassThru
     Start-Sleep -Seconds 2
-    $app = Start-Process -FilePath $exe -PassThru
+    $app = Start-Process -FilePath $exe -ArgumentList @('--config', "`"$Config`"") -PassThru
     try {
         Start-Sleep -Seconds $Warmup
         $proc = Get-Process -Id $app.Id
+        $session = (Get-Process -Id $PID).SessionId
+        $dwm = Get-Process -Name dwm | Where-Object SessionId -eq $session | Select-Object -First 1
         $cpuBefore = $proc.TotalProcessorTime
-        # Sampling the GPU counter once per second doubles as the measurement window.
-        $gpuPath = "\GPU Engine(pid_$($app.Id)_*engtype_3D)\Utilization Percentage"
-        $samples = Get-Counter -Counter $gpuPath -SampleInterval 1 -MaxSamples $Seconds -ErrorAction SilentlyContinue
+        $dwmCpuBefore = $dwm.TotalProcessorTime
+        # Sampling the GPU counters once per second doubles as the measurement window.
+        $counters = @(
+            "\GPU Engine(pid_$($app.Id)_*engtype_3D)\Utilization Percentage",
+            "\GPU Engine(pid_$($dwm.Id)_*engtype_3D)\Utilization Percentage"
+        )
+        $samples = Get-Counter -Counter $counters -SampleInterval 1 -MaxSamples $Seconds -ErrorAction SilentlyContinue
         $proc.Refresh()
+        $dwm.Refresh()
         $cpu = ($proc.TotalProcessorTime - $cpuBefore).TotalSeconds / $Seconds * 100
-        # Each sample has one value per engine instance; sum them per sample, then average.
-        $gpu = if ($samples) {
-            ($samples | ForEach-Object { ($_.CounterSamples | Measure-Object CookedValue -Sum).Sum } |
-                Measure-Object -Average).Average
-        } else { [double]::NaN }
+        $dwmCpu = ($dwm.TotalProcessorTime - $dwmCpuBefore).TotalSeconds / $Seconds * 100
         [pscustomobject]@{
             CpuPercent = [math]::Round($cpu, 1)
-            GpuPercent = [math]::Round($gpu, 1)
+            GpuPercent = [math]::Round((Get-GpuAverage $samples $app.Id), 1)
+            DwmCpuPercent = [math]::Round($dwmCpu, 1)
+            DwmGpuPercent = [math]::Round((Get-GpuAverage $samples $dwm.Id), 1)
             WorkingSetMB = [math]::Round($proc.WorkingSet64 / 1MB)
         }
     } finally {
@@ -60,6 +79,11 @@ foreach ($path in @($Pattern) + @($Builds.Values)) {
     if (-not (Test-Path $path)) { throw "not found: $path (run cargo build --release --examples)" }
 }
 
+if (-not (Test-Path $Config)) {
+    # Defaults, and the default settings write the file as soon as one is changed.
+    New-Item -ItemType File -Path $Config -Force | Out-Null
+}
+
 $results = foreach ($round in 1..$Rounds) {
     foreach ($mode in $Modes) {
         # Alternate the build order between rounds to spread out drift in background load.
@@ -70,7 +94,9 @@ $results = foreach ($round in 1..$Rounds) {
             $run = Measure-Run $Builds[$name] $mode
             [pscustomobject]@{
                 Build = $name; Mode = $mode; Round = $round
-                CpuPercent = $run.CpuPercent; GpuPercent = $run.GpuPercent; WorkingSetMB = $run.WorkingSetMB
+                CpuPercent = $run.CpuPercent; GpuPercent = $run.GpuPercent
+                DwmCpuPercent = $run.DwmCpuPercent; DwmGpuPercent = $run.DwmGpuPercent
+                WorkingSetMB = $run.WorkingSetMB
             }
         }
     }
@@ -83,5 +109,7 @@ $results | Group-Object Build, Mode | ForEach-Object {
         Mode = $_.Group[0].Mode
         'CPU % (one core)' = [math]::Round(($_.Group | Measure-Object CpuPercent -Average).Average, 1)
         'GPU 3D %' = [math]::Round(($_.Group | Measure-Object GpuPercent -Average).Average, 1)
+        'dwm CPU %' = [math]::Round(($_.Group | Measure-Object DwmCpuPercent -Average).Average, 1)
+        'dwm GPU 3D %' = [math]::Round(($_.Group | Measure-Object DwmGpuPercent -Average).Average, 1)
     }
 } | Sort-Object Mode, Build | Format-Table -AutoSize

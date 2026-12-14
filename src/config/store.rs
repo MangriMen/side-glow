@@ -3,6 +3,7 @@
 use super::{CONFIG_VERSION, Config};
 use anyhow::{Context as _, Result};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const FILE_NAME: &str = "config.toml";
@@ -11,10 +12,32 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// How long to wait before trying again after a failed save.
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 
+/// A config file given on the command line; its folder also holds the log.
+static CONFIG_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Uses `path` instead of the config in the app folder (benchmarks, tests). Call before
+/// anything reads the config.
+pub fn override_config_path(path: PathBuf) {
+    let _ = CONFIG_OVERRIDE.set(path);
+}
+
 /// Where the config and the log live. The config holds device paths of this machine, so it
 /// stays out of the roaming profile.
 pub fn app_dir() -> Option<PathBuf> {
+    if let Some(path) = CONFIG_OVERRIDE.get() {
+        return path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .map_or_else(|| Some(PathBuf::from(".")), |dir| Some(dir.to_path_buf()));
+    }
     std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join(DIR_NAME))
+}
+
+fn config_path() -> Option<PathBuf> {
+    CONFIG_OVERRIDE
+        .get()
+        .cloned()
+        .or_else(|| app_dir().map(|dir| dir.join(FILE_NAME)))
 }
 
 /// Versions up to 0.1.1 kept the config in the roaming profile.
@@ -44,8 +67,10 @@ struct Loaded {
 impl ConfigStore {
     /// Loads the config, falling back to defaults when the file is missing or broken.
     pub fn load() -> (Self, Config) {
-        let path = app_dir().map(|dir| dir.join(FILE_NAME));
-        if let (Some(path), Some(legacy)) = (&path, legacy_config_path()) {
+        let path = config_path();
+        if CONFIG_OVERRIDE.get().is_none()
+            && let (Some(path), Some(legacy)) = (&path, legacy_config_path())
+        {
             migrate_legacy(path, &legacy);
         }
         let loaded = path.as_deref().map(load_from).unwrap_or_default();
@@ -74,6 +99,11 @@ impl ConfigStore {
     pub fn tick(&mut self, config: &Config) -> Option<Duration> {
         if *config == self.saved {
             self.dirty_since = None;
+            // Changed back to what is on disk, so a failed save no longer matters.
+            if self.save_failed {
+                self.save_failed = false;
+                self.notice = None;
+            }
             return None;
         }
         let delay = if self.save_failed {

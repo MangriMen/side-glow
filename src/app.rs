@@ -40,6 +40,8 @@ pub struct SideGlowApp {
     previews: HashMap<OutputKey, ZonePreview>,
     tray: Tray,
     show_settings: bool,
+    /// The settings were asked for again and should come to the front.
+    raise_settings: bool,
     shown_settings: Option<bool>,
     paused: bool,
     autostart: bool,
@@ -53,7 +55,11 @@ impl SideGlowApp {
         instance: Primary,
     ) -> anyhow::Result<Self> {
         let ctx = &cc.egui_ctx;
-        autostart::refresh_path();
+        // Only a regular run owns the registration: a benchmark or a debug build would
+        // otherwise point it at itself.
+        if !cfg!(debug_assertions) && !instance.is_standalone() {
+            autostart::refresh_path();
+        }
         let tray = Tray::new(icon, ctx)?;
         // Starting SideGlow again opens the settings, like a click on the tray icon.
         let show_settings = tray.command_sender();
@@ -84,6 +90,7 @@ impl SideGlowApp {
             previews: HashMap::new(),
             tray,
             show_settings: false,
+            raise_settings: false,
             shown_settings: None,
             paused: false,
             autostart: autostart::is_enabled(),
@@ -99,6 +106,7 @@ impl SideGlowApp {
                     // Task Manager can change it while the settings are closed.
                     self.autostart = autostart::is_enabled();
                     self.show_settings = true;
+                    self.raise_settings = true;
                 }
                 TrayCommand::TogglePause => self.set_paused(!self.paused),
                 TrayCommand::Quit => self.quit(ctx),
@@ -145,6 +153,15 @@ impl SideGlowApp {
             // Closing the settings window only hides it; the app lives in the tray.
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.show_settings = false;
+        }
+
+        if self.raise_settings {
+            log::info!("raising the settings window");
+        }
+        if std::mem::take(&mut self.raise_settings) && self.show_settings {
+            // Asked again while already open: it may be minimized or behind other windows.
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
 
         let starting = ctx.cumulative_frame_nr() < STARTUP_HIDE_FRAMES;

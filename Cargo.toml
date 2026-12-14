@@ -42,6 +42,7 @@ features = [
   "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Gdi",
   "Win32_Security",
+  "Win32_System_LibraryLoader",
   "Win32_System_Registry",
   "Win32_System_Threading",
   "Win32_UI_HiDpi",
@@ -51,3 +52,6 @@ features = [
 [profile.release]
 # A panic ends the process instead of silently killing one thread; ~20% smaller exe.
 panic = "abort"
+# Whole-program optimization: smaller and faster, at the cost of a slower release build.
+lto = "fat"
+codegen-units = 1

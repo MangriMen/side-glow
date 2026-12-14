@@ -251,6 +251,9 @@ impl Drop for ZoneCapture {
         if let Some(thread) = self.late_frames.take() {
             let _ = thread.join();
         }
+        // A capture that ends by itself (driver reset, lost device) is noticed and restarted
+        // by the next pass of the UI, which nothing else would trigger on a still screen.
+        self.shared.bus.wake();
     }
 }
 
