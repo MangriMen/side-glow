@@ -2,8 +2,10 @@
 
 mod enumerate;
 pub mod layout;
+mod watch;
 
 pub use enumerate::enumerate_monitors;
+pub use watch::MonitorWatcher;
 
 use crate::config::MonitorId;
 

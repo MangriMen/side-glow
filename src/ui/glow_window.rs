@@ -17,9 +17,15 @@ use std::time::Duration;
 /// spaced by `falloff_point`, not evenly, so this covers the whole monitor depth without
 /// visible banding near the edge, where the curve bends fastest.
 const FALLOFF_COLUMNS: usize = 24;
-/// Frame interval while smoothing towards new colors. A soft glow gains nothing from
+/// Highest frame rate while smoothing towards new colors. A soft glow gains nothing from
 /// the monitor's full refresh rate, and each repaint presents a full-screen window.
-const ANIMATION_FRAME: Duration = Duration::from_micros(1_000_000 / 60);
+const MAX_ANIMATION_FPS: u32 = 60;
+
+/// Smoothing interpolates between colors that arrive `capture_fps` times a second, so twice
+/// that rate is already smooth, and a lower capture rate saves redraws.
+fn animation_frame(capture_fps: u32) -> Duration {
+    Duration::from_secs(1) / (capture_fps.saturating_mul(2)).clamp(1, MAX_ANIMATION_FPS)
+}
 
 /// Everything needed to draw one glow window; rebuilt whenever the config changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,10 +43,11 @@ pub struct GlowSpec {
     pub brightness: f32,
     pub saturation: f32,
     pub smoothing_ms: f32,
+    pub animation_frame: Duration,
 }
 
 impl GlowSpec {
-    pub fn new(output: &ResolvedOutput, look: &LookConfig) -> Self {
+    pub fn new(output: &ResolvedOutput, look: &LookConfig, capture_fps: u32) -> Self {
         let config = &output.config;
         Self {
             key: output.key,
@@ -55,6 +62,7 @@ impl GlowSpec {
             brightness: config.brightness.unwrap_or(look.brightness),
             saturation: look.saturation,
             smoothing_ms: look.smoothing_ms,
+            animation_frame: animation_frame(capture_fps),
         }
     }
 }
@@ -137,7 +145,7 @@ fn render(ui: &mut egui::Ui, spec: &GlowSpec, state: &mut GlowState, bus: &Color
     }
 
     if animating {
-        ctx.request_repaint_after(ANIMATION_FRAME);
+        ctx.request_repaint_after(spec.animation_frame);
     }
 }
 
@@ -232,4 +240,102 @@ fn glow_mesh(spec: &GlowSpec, rect: Rect, colors: &[Rgb]) -> Mesh {
         }
     }
     mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::OutputKey;
+    use crate::display::layout::SegmentLayout;
+
+    fn spec(anchor: Edge, mode: GlowMode) -> GlowSpec {
+        GlowSpec {
+            key: OutputKey(1),
+            title: String::new(),
+            rect: PxRect::new(0, 0, 100, 100),
+            scale: 1.0,
+            anchor,
+            segments: SegmentLayout::FULL,
+            mode,
+            opacity: 1.0,
+            spread: 0.1,
+            brightness: 1.0,
+            saturation: 1.0,
+            smoothing_ms: 0.0,
+            animation_frame: Duration::from_millis(16),
+        }
+    }
+
+    #[test]
+    fn falloff_spans_the_depth_and_decays() {
+        let spread = 0.1;
+        assert_eq!(falloff_point(0.0, spread), (0.0, 1.0));
+        let (end, _) = falloff_point(1.0, spread);
+        assert!((end - 1.0).abs() < 1e-5, "{end}");
+
+        let mut last = falloff_point(0.0, spread);
+        for step in 1..=20 {
+            let point = falloff_point(step as f32 / 20.0, spread);
+            assert!(point.0 > last.0 && point.1 < last.1, "{point:?} {last:?}");
+            last = point;
+        }
+        // At the distance `spread` the light is down to half, as for a line source.
+        let (x, weight) = falloff_point(0.5, spread);
+        assert!(x < 1.0 && weight > 0.0);
+    }
+
+    #[test]
+    fn densify_keeps_anchors_and_interpolates() {
+        let anchors = [(0.0, [0.0; 3]), (1.0, [1.0, 0.5, 0.0])];
+        let rows = densify_rows(&anchors);
+        assert_eq!(rows.len(), ALONG_SUBDIVISIONS + 1);
+        assert_eq!(rows[0], anchors[0]);
+        assert_eq!(rows[ALONG_SUBDIVISIONS], anchors[1]);
+        let (along, color) = rows[ALONG_SUBDIVISIONS / 2];
+        assert!((along - 0.5).abs() < 1e-6);
+        assert!((color[0] - 0.5).abs() < 1e-6 && (color[1] - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mesh_has_a_vertex_grid_and_two_triangles_per_cell() {
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(100.0, 100.0));
+        let colors = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        for anchor in Edge::ALL {
+            for mode in [GlowMode::Overlay, GlowMode::Dedicated] {
+                let mesh = glow_mesh(&spec(anchor, mode), rect, &colors);
+                // Three zone anchors plus the two edge anchors.
+                let rows = (colors.len() + 2 - 1) * ALONG_SUBDIVISIONS + 1;
+                assert_eq!(mesh.vertices.len(), rows * FALLOFF_COLUMNS);
+                assert_eq!(mesh.indices.len(), (rows - 1) * (FALLOFF_COLUMNS - 1) * 6);
+                assert!(
+                    mesh.indices
+                        .iter()
+                        .all(|&i| (i as usize) < mesh.vertices.len())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mesh_starts_at_the_anchored_edge() {
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(100.0, 50.0));
+        let colors = [[1.0; 3]];
+        let left = glow_mesh(&spec(Edge::Left, GlowMode::Overlay), rect, &colors);
+        assert!(
+            left.vertices
+                .iter()
+                .all(|v| v.pos.x >= 0.0 && v.pos.x <= 100.0)
+        );
+        assert_eq!(left.vertices[0].pos.x, 0.0);
+        let bottom = glow_mesh(&spec(Edge::Bottom, GlowMode::Overlay), rect, &colors);
+        assert_eq!(bottom.vertices[0].pos.y, 50.0);
+    }
+
+    #[test]
+    fn animation_follows_the_capture_rate_up_to_60() {
+        assert_eq!(animation_frame(10), Duration::from_millis(50));
+        assert_eq!(animation_frame(30), Duration::from_secs(1) / 60);
+        assert_eq!(animation_frame(144), Duration::from_secs(1) / 60);
+        assert_eq!(animation_frame(0), Duration::from_secs(1));
+    }
 }
