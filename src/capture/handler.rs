@@ -104,13 +104,14 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
         let texture = frame.as_raw_texture();
         let (width, height) = (frame.width(), frame.height());
 
+        // Queue every copy before reading any of them back.
         for (zone, sampler) in plan.zones.iter().zip(&mut self.samplers) {
             let rect = capture_zone(width, height, zone.edge, zone.depth_px);
-            let colors = sampler.sample(
-                &self.device,
+            sampler.copy_zone(&self.device, &self.context, texture, rect)?;
+        }
+        for (zone, sampler) in plan.zones.iter().zip(&mut self.samplers) {
+            let colors = sampler.read(
                 &self.context,
-                texture,
-                rect,
                 zone.edge.is_vertical(),
                 &zone.spans,
                 plan.sample_stride,
