@@ -87,6 +87,7 @@ impl Primary {
                 let event = HANDLE(event as *mut std::ffi::c_void);
                 // SAFETY: the event handle is never closed while the process runs.
                 while unsafe { WaitForSingleObject(event, INFINITE) } == WAIT_OBJECT_0 {
+                    log::info!("another instance was started, showing the settings");
                     on_show();
                 }
             });

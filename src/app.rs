@@ -155,6 +155,9 @@ impl SideGlowApp {
             self.show_settings = false;
         }
 
+        if self.raise_settings {
+            log::info!("raising the settings window");
+        }
         if std::mem::take(&mut self.raise_settings) && self.show_settings {
             // Asked again while already open: it may be minimized or behind other windows.
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
