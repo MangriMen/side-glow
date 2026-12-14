@@ -20,6 +20,7 @@ pub enum SettingsAction {
     ResetDefaults,
     /// Rebuild the outputs from the monitor layout once (manual layout mode).
     DetectLayout,
+    SetAutostart(bool),
 }
 
 pub struct SettingsView<'a> {
@@ -29,6 +30,7 @@ pub struct SettingsView<'a> {
     pub status: &'a [(String, SessionStatus)],
     pub bus: &'a ColorBus,
     pub paused: bool,
+    pub autostart: bool,
     /// A problem with the config file, if there is one.
     pub notice: Option<&'a str>,
 }
@@ -69,6 +71,14 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
             });
 
         ui.separator();
+        let mut autostart = view.autostart;
+        if ui
+            .checkbox(&mut autostart, "Start with Windows")
+            .on_hover_text(help::AUTOSTART)
+            .changed()
+        {
+            action = Some(SettingsAction::SetAutostart(autostart));
+        }
         ui.horizontal(|ui| {
             let pause_label = if view.paused { "Resume" } else { "Pause" };
             if ui.button(pause_label).on_hover_text(help::PAUSE).clicked() {
@@ -645,6 +655,8 @@ mod help {
         create, once.";
 
     pub const PAUSE: &str = "Stop capturing and hide the glow until resumed.";
+    pub const AUTOSTART: &str = "Start SideGlow in the tray when you sign in to Windows. Can also be switched off in \
+         Task Manager.";
     pub const RESET: &str = "Restore all settings, including the outputs, to their defaults.";
     pub const QUIT: &str = "Exit SideGlow. Closing this window only hides it to the tray.";
 }

@@ -1,3 +1,4 @@
+use crate::autostart;
 use crate::capture::{CaptureService, plan_sources};
 use crate::config::store::ConfigStore;
 use crate::config::{Config, MonitorId, OutputKey};
@@ -41,6 +42,7 @@ pub struct SideGlowApp {
     show_settings: bool,
     shown_settings: Option<bool>,
     paused: bool,
+    autostart: bool,
     quitting: bool,
 }
 
@@ -51,6 +53,7 @@ impl SideGlowApp {
         instance: Primary,
     ) -> anyhow::Result<Self> {
         let ctx = &cc.egui_ctx;
+        autostart::refresh_path();
         let tray = Tray::new(icon, ctx)?;
         // Starting SideGlow again opens the settings, like a click on the tray icon.
         let show_settings = tray.command_sender();
@@ -79,6 +82,7 @@ impl SideGlowApp {
             show_settings: false,
             shown_settings: None,
             paused: false,
+            autostart: autostart::is_enabled(),
             quitting: false,
         })
     }
@@ -87,7 +91,11 @@ impl SideGlowApp {
         let commands: Vec<_> = self.tray.poll().collect();
         for command in commands {
             match command {
-                TrayCommand::ShowSettings => self.show_settings = true,
+                TrayCommand::ShowSettings => {
+                    // Task Manager can change it while the settings are closed.
+                    self.autostart = autostart::is_enabled();
+                    self.show_settings = true;
+                }
                 TrayCommand::TogglePause => self.set_paused(!self.paused),
                 TrayCommand::Quit => self.quit(ctx),
             }
@@ -103,6 +111,12 @@ impl SideGlowApp {
                 self.layout_inputs = None;
             }
             SettingsAction::DetectLayout => self.apply_layout(true),
+            SettingsAction::SetAutostart(enabled) => {
+                if let Err(err) = autostart::set_enabled(enabled) {
+                    log::warn!("cannot change the autostart: {err:#}");
+                }
+                self.autostart = autostart::is_enabled();
+            }
         }
     }
 
@@ -257,6 +271,7 @@ impl eframe::App for SideGlowApp {
                         status: &status,
                         bus: &self.bus,
                         paused: self.paused,
+                        autostart: self.autostart,
                         notice: self.store.notice(),
                     },
                 )
