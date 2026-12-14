@@ -23,6 +23,13 @@ pub struct Primary {
     show_event: Option<isize>,
 }
 
+impl Primary {
+    /// For a run that doesn't take part in the single-instance check.
+    pub fn standalone() -> Self {
+        Self { show_event: None }
+    }
+}
+
 /// Must be the first thing `main` does: before the log is opened, since a second instance
 /// would otherwise truncate the log of the first.
 pub fn acquire() -> Instance {

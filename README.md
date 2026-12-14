@@ -47,6 +47,8 @@ short explanation.
 Settings are saved automatically to `%LOCALAPPDATA%\SideGlow\config.toml`, which can also be
 edited by hand while SideGlow is not running. Release builds write a log to
 `%LOCALAPPDATA%\SideGlow\sideglow.log`; set `SIDEGLOW_LOG=debug` for more detail.
+`SideGlow.exe --config <path>` (or the `SIDEGLOW_CONFIG` variable) uses another config file,
+with the log next to it, and can run alongside a regular instance.
 
 The glow windows are excluded from screen capture, so they don't show up in screenshots
 or recordings (and don't feed back into the capture).

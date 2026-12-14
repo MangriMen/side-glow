@@ -19,10 +19,16 @@ const ICON_SIZE: u32 = 64;
 const ICON_RGBA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/icon.rgba"));
 
 fn main() {
-    // Before anything else: a second instance must not touch the log or the config.
-    let instance = match instance::acquire() {
-        instance::Instance::Primary(primary) => primary,
-        instance::Instance::AlreadyRunning => return,
+    // A run with its own config (benchmarks) lives next to a regular instance.
+    let instance = if let Some(path) = config_override() {
+        config::store::override_config_path(path);
+        instance::Primary::standalone()
+    } else {
+        // Before anything else: a second instance must not touch the log or the config.
+        match instance::acquire() {
+            instance::Instance::Primary(primary) => primary,
+            instance::Instance::AlreadyRunning => return,
+        }
     };
     logging::init();
     log::info!("SideGlow {} starting", env!("CARGO_PKG_VERSION"));
@@ -38,6 +44,19 @@ fn main() {
         ));
         std::process::exit(1);
     }
+}
+
+/// `--config <path>` or the `SIDEGLOW_CONFIG` variable.
+fn config_override() -> Option<std::path::PathBuf> {
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--config" {
+            return args.next().map(Into::into);
+        }
+    }
+    std::env::var_os("SIDEGLOW_CONFIG")
+        .filter(|path| !path.is_empty())
+        .map(Into::into)
 }
 
 fn run(instance: instance::Primary) -> eframe::Result<()> {

@@ -51,3 +51,6 @@ features = [
 [profile.release]
 # A panic ends the process instead of silently killing one thread; ~20% smaller exe.
 panic = "abort"
+# Whole-program optimization: smaller and faster, at the cost of a slower release build.
+lto = "fat"
+codegen-units = 1
