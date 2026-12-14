@@ -1,4 +1,4 @@
-//! Minimal logger: stderr in debug builds, `%APPDATA%\SideGlow\sideglow.log` in release
+//! Minimal logger: stderr in debug builds, `%LOCALAPPDATA%\SideGlow\sideglow.log` in release
 //! builds (which have no console).
 
 use log::{Level, LevelFilter, Log, Metadata, Record};

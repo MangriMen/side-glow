@@ -29,11 +29,16 @@ pub struct SettingsView<'a> {
     pub status: &'a [(String, SessionStatus)],
     pub bus: &'a ColorBus,
     pub paused: bool,
+    /// A problem with the config file, if there is one.
+    pub notice: Option<&'a str>,
 }
 
 pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
     let mut action = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
+        if let Some(notice) = view.notice {
+            ui.colored_label(ui.visuals().warn_fg_color, notice);
+        }
         status_line(ui, view.status, view.paused);
         ui.add_space(4.0);
 

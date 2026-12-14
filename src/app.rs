@@ -244,6 +244,7 @@ impl eframe::App for SideGlowApp {
                         status: &status,
                         bus: &self.bus,
                         paused: self.paused,
+                        notice: self.store.notice(),
                     },
                 )
             })

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The config and the log moved from `%APPDATA%` to `%LOCALAPPDATA%\SideGlow`, because the
+  config holds device paths of one machine. An existing config is copied on first start.
+
+### Fixed
+
+- A config file that can't be read, or that comes from a newer version, is no longer
+  overwritten. An invalid config is reported in the settings window, with the path of its
+  backup. A failed save is reported and retried.
+- The startup error dialog had a stray indent.
+
 ## [0.1.1] - 2026-10-02
 
 ### Added

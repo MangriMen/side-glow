@@ -18,9 +18,15 @@ pub const SATURATION_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2.0;
 pub const OPACITY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 pub const SMOOTHING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2000.0;
 
+fn legacy_version() -> u32 {
+    1
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// A file without this field predates versioning, so it is migrated from version 1.
+    #[serde(default = "legacy_version")]
     pub version: u32,
     pub capture: CaptureConfig,
     pub look: LookConfig,

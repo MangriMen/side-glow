@@ -1,34 +1,72 @@
-//! Loading and debounced saving of `%APPDATA%\SideGlow\config.toml`.
+//! Loading and debounced saving of `%LOCALAPPDATA%\SideGlow\config.toml`.
 
-use super::Config;
+use super::{CONFIG_VERSION, Config};
 use anyhow::{Context as _, Result};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const FILE_NAME: &str = "config.toml";
+const DIR_NAME: &str = "SideGlow";
 const SAVE_DELAY: Duration = Duration::from_millis(500);
+/// How long to wait before trying again after a failed save.
+const RETRY_DELAY: Duration = Duration::from_secs(5);
 
+/// Where the config and the log live. The config holds device paths of this machine, so it
+/// stays out of the roaming profile.
 pub fn app_dir() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("SideGlow"))
+    std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join(DIR_NAME))
+}
+
+/// Versions up to 0.1.1 kept the config in the roaming profile.
+fn legacy_config_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join(DIR_NAME).join(FILE_NAME))
 }
 
 pub struct ConfigStore {
     path: Option<PathBuf>,
     saved: Config,
     dirty_since: Option<Instant>,
+    /// The file on disk must not be overwritten (unreadable, or from a newer version).
+    read_only: bool,
+    save_failed: bool,
+    /// Something the user should know about the config file.
+    notice: Option<String>,
+}
+
+/// What `load_from` found.
+#[derive(Debug, Default)]
+struct Loaded {
+    config: Config,
+    notice: Option<String>,
+    read_only: bool,
 }
 
 impl ConfigStore {
     /// Loads the config, falling back to defaults when the file is missing or broken.
     pub fn load() -> (Self, Config) {
         let path = app_dir().map(|dir| dir.join(FILE_NAME));
-        let config = path.as_deref().map(load_from).unwrap_or_default();
-        let store = Self {
+        if let (Some(path), Some(legacy)) = (&path, legacy_config_path()) {
+            migrate_legacy(path, &legacy);
+        }
+        let loaded = path.as_deref().map(load_from).unwrap_or_default();
+        let config = loaded.config.clone();
+        (Self::new(path, loaded), config)
+    }
+
+    fn new(path: Option<PathBuf>, loaded: Loaded) -> Self {
+        Self {
             path,
-            saved: config.clone(),
+            saved: loaded.config,
             dirty_since: None,
-        };
-        (store, config)
+            read_only: loaded.read_only,
+            save_failed: false,
+            notice: loaded.notice,
+        }
+    }
+
+    /// A problem with the config file to show in the settings window.
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
     }
 
     /// Saves `config` once it has stayed unchanged for a short while, so dragging a
@@ -38,40 +76,104 @@ impl ConfigStore {
             self.dirty_since = None;
             return None;
         }
+        let delay = if self.save_failed {
+            RETRY_DELAY
+        } else {
+            SAVE_DELAY
+        };
         let since = *self.dirty_since.get_or_insert_with(Instant::now);
         let elapsed = since.elapsed();
-        if elapsed < SAVE_DELAY {
-            return Some(SAVE_DELAY - elapsed);
+        if elapsed < delay {
+            return Some(delay - elapsed);
         }
         self.flush(config);
-        None
+        // A failed save leaves the config dirty, so the next try is scheduled.
+        self.dirty_since.map(|_| RETRY_DELAY)
     }
 
     pub fn flush(&mut self, config: &Config) {
         if *config == self.saved {
             return;
         }
-        if let Some(path) = &self.path
-            && let Err(err) = save_to(path, config)
-        {
-            log::error!("failed to save config: {err:#}");
+        if self.read_only {
+            // Keep the file as it is; remember the state so this isn't retried.
+            self.saved = config.clone();
+            self.dirty_since = None;
+            return;
         }
-        self.saved = config.clone();
-        self.dirty_since = None;
+        let Some(path) = &self.path else {
+            self.saved = config.clone();
+            self.dirty_since = None;
+            return;
+        };
+        match save_to(path, config) {
+            Ok(()) => {
+                if self.save_failed {
+                    self.save_failed = false;
+                    self.notice = None;
+                }
+                self.saved = config.clone();
+                self.dirty_since = None;
+            }
+            Err(err) => {
+                if !self.save_failed {
+                    log::error!("failed to save config: {err:#}");
+                }
+                self.save_failed = true;
+                self.notice = Some(format!("Could not save settings: {err:#}"));
+                // Stay dirty, so the save is tried again.
+                self.dirty_since = Some(Instant::now());
+            }
+        }
     }
 }
 
-fn load_from(path: &Path) -> Config {
+/// Copies the config of an older version to the new location, once.
+fn migrate_legacy(path: &Path, legacy: &Path) {
+    if path.exists() || !legacy.is_file() {
+        return;
+    }
+    let result = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::copy(legacy, path).map(drop));
+    match result {
+        Ok(()) => log::info!("copied the config from {}", legacy.display()),
+        Err(err) => log::error!("failed to copy the config from {}: {err}", legacy.display()),
+    }
+}
+
+fn load_from(path: &Path) -> Loaded {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Config::default(),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Loaded::default(),
         Err(err) => {
             log::error!("failed to read {}: {err}", path.display());
-            return Config::default();
+            return Loaded {
+                notice: Some(format!(
+                    "Could not read the config file ({err}). Changes will not be saved."
+                )),
+                read_only: true,
+                ..Default::default()
+            };
         }
     };
-    match parse(&text) {
-        Ok(config) => config,
+    match parse_with_version(&text) {
+        Ok((config, version)) if version > CONFIG_VERSION => {
+            log::warn!("config version {version} is newer than {CONFIG_VERSION}");
+            Loaded {
+                config,
+                notice: Some(format!(
+                    "The config file is from a newer SideGlow (version {version}). \
+                     Changes will not be saved."
+                )),
+                read_only: true,
+            }
+        }
+        Ok((config, _)) => Loaded {
+            config,
+            ..Default::default()
+        },
         Err(err) => {
             let backup = path.with_extension("toml.bak");
             log::error!(
@@ -79,16 +181,36 @@ fn load_from(path: &Path) -> Config {
                 path.display(),
                 backup.display()
             );
-            let _ = std::fs::rename(path, backup);
-            Config::default()
+            let message = err.message().to_owned();
+            match std::fs::rename(path, &backup) {
+                Ok(()) => Loaded {
+                    notice: Some(format!(
+                        "The config file was invalid ({message}). Defaults are used; the \
+                         old file is saved as {}.",
+                        backup.display()
+                    )),
+                    ..Default::default()
+                },
+                Err(err) => Loaded {
+                    notice: Some(format!(
+                        "The config file is invalid ({message}) and could not be moved \
+                         aside ({err}). Changes will not be saved."
+                    )),
+                    read_only: true,
+                    ..Default::default()
+                },
+            }
         }
     }
 }
 
-fn parse(text: &str) -> Result<Config, toml::de::Error> {
+/// Parses and sanitizes a config. Also returns the version the file declared, which
+/// `sanitize` overwrites.
+fn parse_with_version(text: &str) -> Result<(Config, u32), toml::de::Error> {
     let mut config: Config = toml::from_str(text)?;
+    let version = config.version;
     config.sanitize();
-    Ok(config)
+    Ok((config, version))
 }
 
 fn save_to(path: &Path, config: &Config) -> Result<()> {
@@ -107,6 +229,18 @@ fn save_to(path: &Path, config: &Config) -> Result<()> {
 mod tests {
     use super::*;
     use crate::config::{Edge, GlowMode, MonitorId, OutputConfig};
+
+    fn parse(text: &str) -> Result<Config, toml::de::Error> {
+        parse_with_version(text).map(|(config, _)| config)
+    }
+
+    /// An empty directory unique to the test.
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sideglow-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn round_trip() {
@@ -143,5 +277,115 @@ mod tests {
     #[test]
     fn empty_file_is_default() {
         assert_eq!(parse("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn file_without_version_counts_as_version_1() {
+        let (_, version) = parse_with_version("[look]\nbrightness = 0.5\n").unwrap();
+        assert_eq!(version, 1);
+        // So the version 1 migration applies to hand-written files too.
+        let text = "[[outputs]]\nsegments = 8\nglow_spread = 0.3\n";
+        let config = parse(text).unwrap();
+        assert_eq!(config.outputs[0].segments, None);
+        assert_eq!(config.outputs[0].glow_spread, Some(0.3));
+    }
+
+    #[test]
+    fn missing_file_loads_defaults_silently() {
+        let dir = temp_dir("missing");
+        let loaded = load_from(&dir.join(FILE_NAME));
+        assert_eq!(loaded.config, Config::default());
+        assert!(loaded.notice.is_none() && !loaded.read_only);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn invalid_file_is_moved_aside_and_reported() {
+        let dir = temp_dir("invalid");
+        let path = dir.join(FILE_NAME);
+        std::fs::write(&path, "mode = [oops").unwrap();
+        let loaded = load_from(&path);
+        assert_eq!(loaded.config, Config::default());
+        assert!(loaded.notice.is_some_and(|n| n.contains("invalid")));
+        assert!(!loaded.read_only);
+        assert!(!path.exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("config.toml.bak")).unwrap(),
+            "mode = [oops"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn newer_version_is_used_but_never_overwritten() {
+        let dir = temp_dir("newer");
+        let path = dir.join(FILE_NAME);
+        let text = "version = 99\n[look]\nbrightness = 0.5\n";
+        std::fs::write(&path, text).unwrap();
+
+        let loaded = load_from(&path);
+        assert!(loaded.read_only && loaded.notice.is_some());
+        assert_eq!(loaded.config.look.brightness, 0.5);
+
+        let mut config = loaded.config.clone();
+        let mut store = ConfigStore::new(Some(path.clone()), loaded);
+        config.look.brightness = 1.5;
+        store.flush(&config);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        assert!(store.tick(&config).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unreadable_file_is_never_overwritten() {
+        let dir = temp_dir("unreadable");
+        // A directory in place of the file: reading fails with something other than NotFound.
+        let path = dir.join(FILE_NAME);
+        std::fs::create_dir(&path).unwrap();
+        let loaded = load_from(&path);
+        assert!(loaded.read_only && loaded.notice.is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn failed_save_is_reported_and_retried() {
+        let dir = temp_dir("save-fails");
+        // Renaming the temp file onto a directory fails.
+        let path = dir.join(FILE_NAME);
+        std::fs::create_dir(&path).unwrap();
+        let mut store = ConfigStore::new(Some(path.clone()), Loaded::default());
+        let mut config = Config::default();
+        config.look.brightness = 1.5;
+
+        store.flush(&config);
+        assert!(store.notice().is_some_and(|n| n.contains("save")));
+        assert!(store.dirty_since.is_some(), "the change must stay pending");
+        assert_ne!(store.saved, config);
+
+        // Once the obstacle is gone, the save goes through and the notice clears.
+        std::fs::remove_dir(&path).unwrap();
+        store.flush(&config);
+        assert!(store.notice().is_none());
+        assert_eq!(store.saved, config);
+        assert!(path.is_file());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn legacy_config_is_copied_once() {
+        let dir = temp_dir("legacy");
+        let legacy = dir.join("old").join(FILE_NAME);
+        let path = dir.join("new").join(FILE_NAME);
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, "[look]\nbrightness = 0.5\n").unwrap();
+
+        migrate_legacy(&path, &legacy);
+        assert_eq!(load_from(&path).config.look.brightness, 0.5);
+
+        // An existing new config wins over the old one.
+        std::fs::write(&legacy, "[look]\nbrightness = 1.5\n").unwrap();
+        migrate_legacy(&path, &legacy);
+        assert_eq!(load_from(&path).config.look.brightness, 0.5);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
