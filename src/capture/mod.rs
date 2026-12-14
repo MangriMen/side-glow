@@ -363,6 +363,57 @@ impl Session {
 mod tests {
     use super::*;
 
+    fn monitor(name: &str, left: i32, primary: bool) -> MonitorInfo {
+        use crate::config::MonitorId;
+        use crate::display::PxRect;
+        MonitorInfo {
+            id: MonitorId {
+                device_path: format!("path-{name}"),
+                device_name: format!(r"\\.\{name}"),
+                name: name.into(),
+            },
+            handle: left as isize + 1,
+            rect: PxRect::new(left, 0, 1920, 1080),
+            scale: 1.0,
+            is_primary: primary,
+        }
+    }
+
+    #[test]
+    fn outputs_of_one_source_share_a_plan() {
+        use crate::config::Config;
+        use crate::display::layout::{auto_outputs, resolve, source_monitors};
+
+        let monitors = [
+            monitor("L", -1920, false),
+            monitor("M", 0, true),
+            monitor("R", 1920, false),
+        ];
+        let mut config = Config::default();
+        let sources = source_monitors(&config, &monitors);
+        config.outputs = auto_outputs(&monitors, &sources, &[]);
+        let outputs = resolve(&config, &monitors);
+        assert_eq!(outputs.len(), 2);
+
+        let plans = plan_sources(&outputs, 30, 4);
+        assert_eq!(plans.len(), 1);
+        let plan = &plans[0];
+        assert_eq!(plan.monitor.id.name, "M");
+        assert_eq!((plan.target_fps, plan.sample_stride), (30, 4));
+        let mut keys: Vec<_> = plan.zones.iter().map(|z| z.key).collect();
+        keys.sort_by_key(|k| k.0);
+        keys.dedup();
+        assert_eq!(keys.len(), 2);
+        assert!(plan.zones.iter().all(|z| !z.spans.is_empty()));
+
+        // Two sources, both next to the middle monitor, get a plan each.
+        config.sources = vec![monitors[0].id.clone(), monitors[2].id.clone()];
+        let sources = source_monitors(&config, &monitors);
+        config.outputs = auto_outputs(&monitors, &sources, &[]);
+        let plans = plan_sources(&resolve(&config, &monitors), 30, 4);
+        assert_eq!(plans.len(), 2);
+    }
+
     #[test]
     fn retries_back_off_up_to_the_limit() {
         let secs = |failures| retry_delay(failures).as_secs();

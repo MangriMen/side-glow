@@ -130,3 +130,41 @@ fn wide_to_string(wide: &[u16]) -> String {
     let len = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
     String::from_utf16_lossy(&wide[..len])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(name: &str, device: &str) -> MonitorInfo {
+        MonitorInfo {
+            id: MonitorId {
+                device_path: String::new(),
+                device_name: device.into(),
+                name: name.into(),
+            },
+            handle: 0,
+            rect: PxRect::default(),
+            scale: 1.0,
+            is_primary: false,
+        }
+    }
+
+    #[test]
+    fn identical_names_get_the_display_number() {
+        let mut monitors = [
+            monitor("DELL U2720Q", r"\\.\DISPLAY1"),
+            monitor("DELL U2720Q", r"\\.\DISPLAY3"),
+            monitor("LG HDR 4K", r"\\.\DISPLAY2"),
+        ];
+        disambiguate_names(&mut monitors);
+        assert_eq!(monitors[0].id.name, "DELL U2720Q (DISPLAY1)");
+        assert_eq!(monitors[1].id.name, "DELL U2720Q (DISPLAY3)");
+        assert_eq!(monitors[2].id.name, "LG HDR 4K");
+    }
+
+    #[test]
+    fn wide_strings_stop_at_the_nul() {
+        assert_eq!(wide_to_string(&[72, 105, 0, 33]), "Hi");
+        assert_eq!(wide_to_string(&[72, 105]), "Hi");
+    }
+}
