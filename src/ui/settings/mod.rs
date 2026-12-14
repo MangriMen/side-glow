@@ -1,0 +1,209 @@
+//! The settings window shown in the root viewport.
+
+mod help;
+mod monitor_map;
+mod outputs;
+mod widgets;
+
+use crate::capture::SessionStatus;
+use crate::config::{
+    BRIGHTNESS_RANGE, CaptureConfig, Config, FPS_RANGE, GLOW_SPREAD_RANGE, LookConfig,
+    OPACITY_RANGE, SATURATION_RANGE, SEGMENTS_RANGE, SMOOTHING_RANGE, STRIDE_RANGE,
+    ZONE_DEPTH_RANGE,
+};
+use crate::display::MonitorInfo;
+use crate::display::layout::ResolvedOutput;
+use crate::glow::bus::ColorBus;
+use eframe::egui::{self, Color32, Sense};
+use monitor_map::monitor_map;
+use outputs::outputs_section;
+use widgets::slider;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsAction {
+    TogglePause,
+    Quit,
+    ResetDefaults,
+    /// Rebuild the outputs from the monitor layout once (manual layout mode).
+    DetectLayout,
+    SetAutostart(bool),
+}
+
+pub struct SettingsView<'a> {
+    pub config: &'a mut Config,
+    pub monitors: &'a [MonitorInfo],
+    pub outputs: &'a [ResolvedOutput],
+    pub status: &'a [(String, SessionStatus)],
+    pub bus: &'a ColorBus,
+    pub paused: bool,
+    pub autostart: bool,
+    /// A problem with the config file, if there is one.
+    pub notice: Option<&'a str>,
+}
+
+pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
+    let mut action = None;
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        if let Some(notice) = view.notice {
+            ui.colored_label(ui.visuals().warn_fg_color, notice);
+        }
+        status_line(ui, view.status, view.paused);
+        ui.add_space(4.0);
+
+        egui::CollapsingHeader::new("Monitors")
+            .default_open(true)
+            .show(ui, |ui| {
+                monitor_map(ui, view.config, view.monitors, view.outputs, view.bus);
+                ui.checkbox(&mut view.config.auto_layout, "Automatic layout")
+                    .on_hover_text(help::AUTO_LAYOUT);
+                ui.checkbox(&mut view.config.show_zone_preview, "Show capture zones")
+                    .on_hover_text(help::ZONE_PREVIEW);
+            });
+
+        egui::CollapsingHeader::new("Look")
+            .default_open(true)
+            .show(ui, |ui| look_section(ui, &mut view.config.look));
+
+        egui::CollapsingHeader::new("Capture")
+            .default_open(true)
+            .show(ui, |ui| capture_section(ui, &mut view.config.capture));
+
+        egui::CollapsingHeader::new(format!("Outputs ({})", view.config.outputs.len()))
+            .default_open(true)
+            .show(ui, |ui| {
+                if let Some(a) = outputs_section(ui, view.config, view.monitors) {
+                    action = Some(a);
+                }
+            });
+
+        ui.separator();
+        let mut autostart = view.autostart;
+        if ui
+            .checkbox(&mut autostart, "Start with Windows")
+            .on_hover_text(help::AUTOSTART)
+            .changed()
+        {
+            action = Some(SettingsAction::SetAutostart(autostart));
+        }
+        ui.horizontal(|ui| {
+            let pause_label = if view.paused { "Resume" } else { "Pause" };
+            if ui.button(pause_label).on_hover_text(help::PAUSE).clicked() {
+                action = Some(SettingsAction::TogglePause);
+            }
+            // A first click asks, so the outputs and all tuning aren't lost to a misclick.
+            let confirm_id = ui.id().with("confirm-reset");
+            let confirming = ui.data(|d| d.get_temp::<bool>(confirm_id)).unwrap_or(false);
+            if confirming {
+                if ui
+                    .button("Really reset?")
+                    .on_hover_text(help::RESET)
+                    .clicked()
+                {
+                    action = Some(SettingsAction::ResetDefaults);
+                    ui.data_mut(|d| d.remove::<bool>(confirm_id));
+                } else if ui.button("Cancel").clicked() {
+                    ui.data_mut(|d| d.remove::<bool>(confirm_id));
+                }
+            } else if ui
+                .button("Reset to defaults")
+                .on_hover_text(help::RESET)
+                .clicked()
+            {
+                ui.data_mut(|d| d.insert_temp(confirm_id, true));
+            }
+            if ui.button("Quit").on_hover_text(help::QUIT).clicked() {
+                action = Some(SettingsAction::Quit);
+            }
+        });
+    });
+    action
+}
+
+fn status_line(ui: &mut egui::Ui, status: &[(String, SessionStatus)], paused: bool) {
+    if paused {
+        ui.colored_label(ui.visuals().warn_fg_color, "Paused");
+        return;
+    }
+    if status.is_empty() {
+        ui.colored_label(ui.visuals().warn_fg_color, "Nothing to capture");
+    }
+    for (name, state) in status {
+        let (color, text) = match state {
+            SessionStatus::Running => (Color32::from_rgb(80, 200, 120), "capturing".to_owned()),
+            SessionStatus::Starting => (ui.visuals().warn_fg_color, "starting".to_owned()),
+            SessionStatus::Failed(err) => (ui.visuals().error_fg_color, format!("error: {err}")),
+        };
+        ui.horizontal(|ui| {
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.0, color);
+            ui.label(format!("{name}: {text}"));
+        });
+    }
+}
+
+fn look_section(ui: &mut egui::Ui, look: &mut LookConfig) {
+    slider(
+        ui,
+        &mut look.brightness,
+        BRIGHTNESS_RANGE,
+        "Brightness",
+        help::BRIGHTNESS,
+    );
+    slider(
+        ui,
+        &mut look.saturation,
+        SATURATION_RANGE,
+        "Saturation",
+        help::SATURATION,
+    );
+    slider(
+        ui,
+        &mut look.opacity,
+        OPACITY_RANGE,
+        "Opacity",
+        help::OPACITY,
+    );
+    slider(
+        ui,
+        &mut look.glow_spread,
+        GLOW_SPREAD_RANGE,
+        "Glow spread",
+        help::GLOW_SPREAD,
+    );
+    ui.add(
+        egui::Slider::new(&mut look.smoothing_ms, SMOOTHING_RANGE)
+            .text("Smoothing")
+            .suffix(" ms"),
+    )
+    .on_hover_text(help::SMOOTHING);
+}
+
+fn capture_section(ui: &mut egui::Ui, capture: &mut CaptureConfig) {
+    slider(
+        ui,
+        &mut capture.segments,
+        SEGMENTS_RANGE,
+        "Zones per edge",
+        help::ZONES,
+    );
+    ui.add(
+        egui::Slider::new(&mut capture.zone_depth_px, ZONE_DEPTH_RANGE)
+            .text("Capture zone depth")
+            .suffix(" px"),
+    )
+    .on_hover_text(help::ZONE_DEPTH);
+    slider(
+        ui,
+        &mut capture.target_fps,
+        FPS_RANGE,
+        "Capture FPS",
+        help::FPS,
+    );
+    slider(
+        ui,
+        &mut capture.sample_stride,
+        STRIDE_RANGE,
+        "Sample every Nth pixel",
+        help::STRIDE,
+    );
+}

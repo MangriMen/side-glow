@@ -1,0 +1,60 @@
+//! Hover texts for the settings.
+
+pub const AUTO_LAYOUT: &str = "Create a glow on every monitor that touches a captured \
+    monitor, and keep it up to date when monitors are connected or moved.\n\
+    Turn off to add and edit outputs by hand.";
+pub const ZONE_PREVIEW: &str = "Draw red frames around the areas of the screen that are sampled.";
+pub const MAP_AUTO: &str = "Captured monitors are highlighted; click a monitor to toggle \
+    capturing it. The strips show the current glow colors.";
+pub const MAP_MANUAL: &str = "The strips show the current glow colors. Choose captured \
+    monitors per output below, or turn on the automatic layout.";
+
+pub const BRIGHTNESS: &str = "Multiplies the glow color. Above 1 lets dark scenes glow brighter.";
+pub const SATURATION: &str = "Color intensity: 0 is grayscale, 1 is as captured, 2 is boosted.";
+pub const OPACITY: &str = "Maximum opacity of Overlay glows at the edge next to the main \
+    screen. Lower values keep the windows underneath visible.\n\
+    Not used in Dedicated mode.";
+pub const GLOW_SPREAD: &str = "How quickly the glow fades away from the edge, as a \
+    fraction of the neighbouring monitor's width (or height, for monitors above and \
+    below). Smaller values give a tighter, more contained glow; larger values spread \
+    further before fading.";
+pub const SMOOTHING: &str = "How long color changes take. Higher values are calmer and \
+    hide flicker; 0 follows the screen instantly.";
+
+pub const ZONES: &str = "How many separate colors are taken along each edge.\n\
+    1: one average color per side.\n\
+    More: the glow follows the picture along the edge, like Ambilight.";
+pub const ZONE_DEPTH: &str = "How far into the captured screen, in pixels, colors are \
+    averaged for each edge. Small values react to what is right at the border.";
+pub const FPS: &str = "How often the screen is sampled. Higher is more responsive and \
+    uses more CPU and GPU. Changing it briefly restarts capture.";
+pub const STRIDE: &str = "Only every Nth pixel of a capture zone is averaged, in both \
+    directions. Higher is cheaper and usually looks the same.";
+
+pub const OUTPUT_ENABLED: &str = "Turn this glow on or off.";
+pub const MODE: &str = "Overlay: a transparent layer on top of whatever that monitor \
+    shows; clicks pass through it.\n\
+    Dedicated: the monitor is used only as a light; the glow fades into black.";
+pub const MAPPING: &str = "Stretch: the whole edge of the captured screen is spread over \
+    the whole side of this monitor.\n\
+    Aligned: only the parts of the edges that physically face each other are used \
+    (for monitors of different sizes or with an offset).";
+pub const OVERRIDES: &str = "Tick to use a different value for this output only. \
+    Unticked, the global setting above is used.";
+pub const SOURCE: &str = "The monitor whose picture is sampled.";
+pub const EDGE: &str = "Which edge of the captured monitor is sampled.";
+pub const TARGET: &str = "The monitor that shows the glow.";
+pub const ADD: &str = "Add an output to configure by hand.";
+pub const ADD_NONE: &str = "Every edge of the main monitor is linked to every other monitor \
+    already.";
+pub const REMOVE: &str = "Delete this output.";
+pub const FORGET: &str = "Delete this output and its settings. The monitor isn't connected \
+    now; if it comes back, the automatic layout creates a fresh output for it.";
+pub const DETECT: &str = "Replace the outputs with what the automatic layout would \
+    create, once.";
+
+pub const PAUSE: &str = "Stop capturing and hide the glow until resumed.";
+pub const AUTOSTART: &str = "Start SideGlow in the tray when you sign in to Windows. Can also \
+    be switched off in Task Manager.";
+pub const RESET: &str = "Restore all settings, including the outputs, to their defaults.";
+pub const QUIT: &str = "Exit SideGlow. Closing this window only hides it to the tray.";
