@@ -210,6 +210,9 @@ impl OverlayState {
         if self.suspended {
             if self.shown {
                 self.shown = false;
+                // Shown again only after a frame of the new content, not the old one.
+                self.rendered.store(false, Ordering::Release);
+                self.hidden_since = None;
                 ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             }
         } else if !self.shown {

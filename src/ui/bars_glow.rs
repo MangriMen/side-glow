@@ -20,9 +20,9 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// How long the window stays after the last bar went (the bars of Auto blink while the
-/// picture fades through black). A window made again would flash, and a topmost window
-/// that stays costs a game or a player below it its direct flip.
+/// How long the window stays shown after the last bar went (the bars of Auto blink while
+/// the picture fades through black). Then it is hidden, not closed (see `BarsGlows::plan`):
+/// a topmost window that stays shown costs a game or a player below it its direct flip.
 pub const BARS_GRACE: Duration = Duration::from_secs(3);
 
 /// Whether the window of a source is shown, given whether it has anything to draw and when
@@ -225,6 +225,14 @@ impl BarsGlows {
             windows.push((spec, self.windows.remove(&id), life.show));
         }
         bus.set_bars_readers(readers);
+        // Colors published before the readers were set woke nobody, and a still picture
+        // publishes no more: look again for them.
+        if windows
+            .iter()
+            .any(|(spec, _, shown)| !shown && spec.has_bars(bus))
+        {
+            wake = Some(Duration::ZERO);
+        }
         // Whatever is left belongs to a source that is gone; dropped, the window closes.
         self.windows.clear();
         self.seen = seen;

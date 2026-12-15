@@ -58,11 +58,7 @@ impl ColorBus {
     /// Sets the sources whose bars glow window is alive (shown, or about to be). Call it
     /// before showing the windows of a pass.
     pub fn set_bars_readers(&self, sources: impl IntoIterator<Item = SourceId>) {
-        let sources: HashSet<SourceId> = sources.into_iter().collect();
-        let mut readers = self.bars_readers.lock();
-        if *readers != sources {
-            *readers = sources;
-        }
+        *self.bars_readers.lock() = sources.into_iter().collect();
     }
 
     /// A late frame, one in flight or a session still being stopped can put colors of a zone
