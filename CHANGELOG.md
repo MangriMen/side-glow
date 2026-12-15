@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "Black is transparent" setting (on by default): Overlay glows fade out where the captured color
   is black, so black bars and dark scenes no longer dim the windows on the neighbouring monitor.
   Dedicated glows still fade into black.
+- "Fade on hover" setting (off by default, with a per-output override) and "Fade time": the
+  glow of a monitor fades out completely while the cursor is on that monitor and comes back
+  when it leaves, with either backing. A Black backing takes no clicks while this is on. The
+  cursor is polled about 30 times a second, and only while some output has the option on.
 - "Black bars" setting (Off, Auto or Manual): the capture zones stay inside the picture of a
   letterboxed or pillarboxed video, so the neighbouring monitors glow with its colors instead of
   black. Auto looks at a few lines of the screen four times a second and needs the same bar on

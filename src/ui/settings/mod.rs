@@ -9,8 +9,9 @@ mod widgets;
 use crate::capture::SessionStatus;
 use crate::config::{
     BARS_MANUAL_RANGE, BARS_MIN_SIZE_RANGE, BARS_THRESHOLD_RANGE, BRIGHTNESS_RANGE, BlackBarsMode,
-    CaptureConfig, Config, FPS_RANGE, GLOW_SPREAD_RANGE, GlowMode, LookConfig, OPACITY_RANGE,
-    SATURATION_RANGE, SEGMENTS_RANGE, SMOOTHING_RANGE, STRIDE_RANGE, ZONE_DEPTH_RANGE,
+    CaptureConfig, Config, FADE_MS_RANGE, FPS_RANGE, GLOW_SPREAD_RANGE, GlowMode, LookConfig,
+    OPACITY_RANGE, SATURATION_RANGE, SEGMENTS_RANGE, SMOOTHING_RANGE, STRIDE_RANGE,
+    ZONE_DEPTH_RANGE,
 };
 use crate::display::MonitorInfo;
 use crate::display::layout::{Insets, ResolvedOutput, source_insets, source_monitors};
@@ -74,7 +75,15 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
 
         egui::CollapsingHeader::new("Look")
             .default_open(true)
-            .show(ui, |ui| look_section(ui, &mut view.config.look));
+            .show(ui, |ui| {
+                // An output can turn the fade on by itself, so its time is shown for that too.
+                let fading = view
+                    .config
+                    .outputs
+                    .iter()
+                    .any(|o| o.effective_fade(&view.config.look));
+                look_section(ui, &mut view.config.look, fading);
+            });
 
         egui::CollapsingHeader::new("Capture")
             .default_open(true)
@@ -159,7 +168,7 @@ fn status_line(ui: &mut egui::Ui, status: &[(String, SessionStatus)], paused: bo
     }
 }
 
-fn look_section(ui: &mut egui::Ui, look: &mut LookConfig) {
+fn look_section(ui: &mut egui::Ui, look: &mut LookConfig, fading: bool) {
     combo(
         ui,
         "backing",
@@ -205,6 +214,16 @@ fn look_section(ui: &mut egui::Ui, look: &mut LookConfig) {
             .suffix(" ms"),
     )
     .on_hover_text(help::SMOOTHING);
+    ui.checkbox(&mut look.fade_on_hover, "Fade on hover")
+        .on_hover_text(help::FADE_ON_HOVER);
+    if fading {
+        ui.add(
+            egui::Slider::new(&mut look.fade_ms, FADE_MS_RANGE)
+                .text("Fade time")
+                .suffix(" ms"),
+        )
+        .on_hover_text(help::FADE_MS);
+    }
 }
 
 fn capture_section(ui: &mut egui::Ui, capture: &mut CaptureConfig) {

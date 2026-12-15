@@ -21,6 +21,7 @@ pub const BRIGHTNESS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2.0;
 pub const SATURATION_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2.0;
 pub const OPACITY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 pub const SMOOTHING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2000.0;
+pub const FADE_MS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1000.0;
 
 fn legacy_version() -> u32 {
     1
@@ -169,6 +170,11 @@ pub struct LookConfig {
     pub black_transparent: bool,
     /// What the glow is drawn on, unless an output overrides it.
     pub backing: GlowMode,
+    /// The glow of a monitor fades out while the cursor is on that monitor.
+    pub fade_on_hover: bool,
+    /// How long that fade takes, in milliseconds.
+    #[serde(serialize_with = "pretty_f32::serialize")]
+    pub fade_ms: f32,
 }
 
 impl Default for LookConfig {
@@ -181,12 +187,15 @@ impl Default for LookConfig {
             opacity: 1.0,
             black_transparent: true,
             backing: GlowMode::Overlay,
+            fade_on_hover: false,
+            fade_ms: 150.0,
         }
     }
 }
 
 impl LookConfig {
     fn sanitize(&mut self) {
+        self.fade_ms = clamp_to(self.fade_ms, &FADE_MS_RANGE, 150.0);
         self.brightness = clamp_to(self.brightness, &BRIGHTNESS_RANGE, 1.0);
         self.saturation = clamp_to(self.saturation, &SATURATION_RANGE, 1.0);
         self.smoothing_ms = clamp_to(self.smoothing_ms, &SMOOTHING_RANGE, 150.0);
@@ -317,6 +326,8 @@ pub struct OutputConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<GlowMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub fade_on_hover: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub segments: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zone_depth_px: Option<u32>,
@@ -348,6 +359,7 @@ impl Default for OutputConfig {
             // Must stay `None`: a missing key is read as this, and `Some` would pin the
             // output to one backing after the first save.
             mode: None,
+            fade_on_hover: None,
             segments: None,
             zone_depth_px: None,
             opacity: None,
@@ -372,6 +384,11 @@ impl OutputConfig {
     /// The backing this output uses: its override or the global one.
     pub fn effective_mode(&self, look: &LookConfig) -> GlowMode {
         self.mode.unwrap_or(look.backing)
+    }
+
+    /// Whether the glow fades out under the cursor: this output's override or the global one.
+    pub fn effective_fade(&self, look: &LookConfig) -> bool {
+        self.fade_on_hover.unwrap_or(look.fade_on_hover)
     }
 
     /// Whether `other` describes the same source/target/edge link.

@@ -550,6 +550,7 @@ mod tests {
         let mut tuned = auto_outputs(&monitors, &sources, &[]);
         tuned[0].segments = Some(3);
         tuned[0].mode = Some(GlowMode::Dedicated);
+        tuned[0].fade_on_hover = Some(true);
         let unplugged = OutputConfig {
             source: monitors[0].id.clone(),
             target: MonitorId {
@@ -564,6 +565,7 @@ mod tests {
         assert_eq!(outputs.len(), 2);
         assert_eq!(outputs[0].segments, Some(3));
         assert_eq!(outputs[0].mode, Some(GlowMode::Dedicated));
+        assert_eq!(outputs[0].fade_on_hover, Some(true));
         assert_eq!(outputs[1], unplugged);
     }
 

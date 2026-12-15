@@ -382,6 +382,45 @@ mod tests {
     }
 
     #[test]
+    fn fade_on_hover_is_off_by_default_and_round_trips() {
+        let old = parse("version = 3\n[look]\nbrightness = 0.5\n[[outputs]]\n").unwrap();
+        assert!(!old.look.fade_on_hover);
+        assert_eq!(old.look.fade_ms, 150.0);
+        assert_eq!(old.outputs[0].fade_on_hover, None);
+        assert!(!old.outputs[0].effective_fade(&old.look));
+
+        let mut config = Config::default();
+        config.look.fade_on_hover = true;
+        config.look.fade_ms = 400.0;
+        let forced_off = OutputConfig {
+            fade_on_hover: Some(false),
+            ..Default::default()
+        };
+        config.outputs = vec![OutputConfig::default(), forced_off];
+        let text = toml::to_string_pretty(&config).unwrap();
+        let back = parse(&text).unwrap();
+        assert_eq!(back, config, "{text}");
+        assert!(back.outputs[0].effective_fade(&back.look));
+        assert!(!back.outputs[1].effective_fade(&back.look));
+        // An output without an override does not write one.
+        let first = &text[text.find("[[outputs]]").unwrap()..];
+        let first = &first[..first[2..].find("[[outputs]]").unwrap()];
+        assert!(!first.contains("fade_on_hover"), "{first}");
+    }
+
+    #[test]
+    fn fade_time_is_clamped() {
+        for (text, expected) in [
+            ("fade_ms = -5.0", 0.0),
+            ("fade_ms = 99999.0", 1000.0),
+            ("fade_ms = nan", 150.0),
+        ] {
+            let config = parse(&format!("version = 3\n[look]\n{text}\n")).unwrap();
+            assert_eq!(config.look.fade_ms, expected, "{text}");
+        }
+    }
+
+    #[test]
     fn ui_names_are_accepted_for_the_backing() {
         let text = format!(
             "version = {CONFIG_VERSION}\n[look]\nbacking = \"Black\"\n\

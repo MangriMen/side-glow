@@ -157,6 +157,21 @@ fn output_editor(
             (Some(mode), _) => mode.label(),
         },
     );
+    let global_fade = look.fade_on_hover;
+    combo(
+        ui,
+        ("fade", index),
+        "Fade on hover",
+        help::FADE_OUTPUT,
+        &mut output.fade_on_hover,
+        &[None, Some(true), Some(false)],
+        |f| match (f, global_fade) {
+            (None, true) => "Use global (On)",
+            (None, false) => "Use global (Off)",
+            (Some(true), _) => "On",
+            (Some(false), _) => "Off",
+        },
+    );
     combo(
         ui,
         ("mapping", index),
