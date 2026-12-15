@@ -48,6 +48,33 @@ pub fn source_monitors<'a>(config: &Config, monitors: &'a [MonitorInfo]) -> Vec<
         .collect()
 }
 
+/// Monitors that need a capture session, besides those of the outputs, for what is drawn on
+/// the monitor itself: the glow on its bars. Those are the sources of the active outputs and,
+/// with the auto layout (which has no outputs for a lone monitor), `source_monitors`.
+pub fn bars_sources(
+    config: &Config,
+    monitors: &[MonitorInfo],
+    outputs: &[ResolvedOutput],
+) -> Vec<MonitorInfo> {
+    if !config.bars_glow.enabled {
+        return Vec::new();
+    }
+    let mut sources: Vec<MonitorInfo> = Vec::new();
+    let candidates = outputs.iter().map(|o| &o.source).chain(
+        config
+            .auto_layout
+            .then(|| source_monitors(config, monitors))
+            .into_iter()
+            .flatten(),
+    );
+    for monitor in candidates {
+        if !sources.iter().any(|s| s.handle == monitor.handle) {
+            sources.push(monitor.clone());
+        }
+    }
+    sources
+}
+
 /// Builds one output per monitor that touches a source monitor.
 ///
 /// Settings of outputs that already exist are kept. Outputs whose monitors are currently

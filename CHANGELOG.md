@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Groundwork for the glow on the black bars of a monitor: with `bars_glow.enabled = true` in the
+  config (no setting in the window yet, nothing is drawn yet) the four edges of the picture of
+  every captured monitor are sampled, also on a monitor that has no outputs.
 - "Forget" button for the outputs of monitors that are no longer connected, also with the automatic layout.
 - "Hide glow from screenshots" setting (on by default); turn it off to capture the glow.
 - "Black is transparent" setting (on by default): Overlay glows fade out where the captured color

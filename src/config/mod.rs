@@ -45,7 +45,15 @@ pub struct Config {
     /// The same for the zone frames; separate so they can be shown in a screenshot (or hidden
     /// from our own capture, where they would be mistaken for content) without the glow.
     pub hide_preview_from_capture: bool,
+    pub bars_glow: BarsGlowConfig,
     pub outputs: Vec<OutputConfig>,
+}
+
+/// Glow on the black bars of a source monitor itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BarsGlowConfig {
+    pub enabled: bool,
 }
 
 impl Default for Config {
@@ -59,6 +67,7 @@ impl Default for Config {
             show_zone_preview: false,
             hide_from_capture: true,
             hide_preview_from_capture: true,
+            bars_glow: BarsGlowConfig::default(),
             outputs: Vec::new(),
         }
     }

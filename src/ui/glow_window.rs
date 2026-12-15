@@ -8,7 +8,7 @@ use crate::display::layout::{ResolvedOutput, SegmentLayout};
 use crate::glow::bus::ColorBus;
 use crate::glow::color::{BLACK_HI, BLACK_LO, adjust, light_alpha, to_color32};
 use crate::glow::smoothing::Smoother;
-use crate::glow::{Rgb, glow_viewport_id};
+use crate::glow::{Rgb, ZoneKey, glow_viewport_id};
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Shape};
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -201,7 +201,7 @@ fn render(
     state.fade_time = fading.then_some(now);
     let fade = eased(level);
 
-    let animating = match bus.latest(spec.key) {
+    let animating = match bus.latest(ZoneKey::Output(spec.key)) {
         Some(colors) => {
             let target: Vec<Rgb> = colors
                 .iter()
