@@ -25,6 +25,66 @@ pub struct MeshShape {
     /// How quickly the glow fades, as a fraction of the depth of `rect`; `None` for a glow
     /// that fills `rect` evenly.
     pub spread: Option<f32>,
+    /// An area of `rect` (points of the window) the glow keeps free. Only for a flat glow
+    /// (`spread: None`): the grid is cut along the sides of the area, so its edges are exact.
+    pub hole: Option<Rect>,
+}
+
+/// Grid lines closer than this (a fraction of the glow) are the same line.
+const LINE_EPS: f32 = 1e-4;
+
+/// A hole in grid coordinates: a range along the edge and a range across the depth, both as
+/// fractions, where the depth is counted from the anchored side.
+#[derive(Clone, Copy, Debug)]
+struct GridHole {
+    along: (f32, f32),
+    dist: (f32, f32),
+}
+
+fn grid_hole(shape: &MeshShape, hole: Rect) -> Option<GridHole> {
+    let rect = shape.rect;
+    let cut = hole.intersect(rect);
+    if rect.width() <= 0.0 || rect.height() <= 0.0 || cut.width() < 0.0 || cut.height() < 0.0 {
+        return None;
+    }
+    let (w, h) = (rect.width(), rect.height());
+    let x = |v: f32| (v - rect.left()) / w;
+    let y = |v: f32| (v - rect.top()) / h;
+    let along = if shape.anchor.is_vertical() {
+        (y(cut.top()), y(cut.bottom()))
+    } else {
+        (x(cut.left()), x(cut.right()))
+    };
+    // The far side of the rect is reached from the anchor, so there the order flips.
+    let dist = match shape.anchor {
+        Edge::Left => (x(cut.left()), x(cut.right())),
+        Edge::Right => (1.0 - x(cut.right()), 1.0 - x(cut.left())),
+        Edge::Top => (y(cut.top()), y(cut.bottom())),
+        Edge::Bottom => (1.0 - y(cut.bottom()), 1.0 - y(cut.top())),
+    };
+    let thin = |r: (f32, f32)| r.1 - r.0 <= LINE_EPS;
+    (!thin(along) && !thin(dist)).then_some(GridHole { along, dist })
+}
+
+/// Makes sure there is a grid line at `at`, mixing the neighbours' values for a new one, and
+/// returns where the line is: an existing line within `LINE_EPS` is used instead.
+fn cut_line<T: Copy>(lines: &mut Vec<(f32, T)>, at: f32, mix: impl Fn(T, T, f32) -> T) -> f32 {
+    let Some(i) = lines
+        .windows(2)
+        .position(|pair| pair[0].0 <= at && at <= pair[1].0)
+    else {
+        return at;
+    };
+    let (a, ta) = lines[i];
+    let (b, tb) = lines[i + 1];
+    if at - a <= LINE_EPS {
+        return a;
+    }
+    if b - at <= LINE_EPS {
+        return b;
+    }
+    lines.insert(i + 1, (at, mix(ta, tb, (at - a) / (b - a))));
+    at
 }
 
 /// How a glow is painted.
@@ -96,7 +156,7 @@ pub fn glow_mesh(shape: &MeshShape, colors: &[Rgb], look: &MeshLook) -> Mesh {
             .map(|(i, &c)| (layout.target_center(i, count), c)),
     );
     anchors.push((1.0, colors[count - 1]));
-    let rows = densify_rows(&anchors);
+    let mut rows = densify_rows(&anchors);
 
     let along_y = shape.anchor.is_vertical();
     let reach = if along_y { rect.width() } else { rect.height() };
@@ -115,12 +175,37 @@ pub fn glow_mesh(shape: &MeshShape, colors: &[Rgb], look: &MeshLook) -> Mesh {
     };
 
     // Distance across the depth as a fraction, and the intensity there.
-    let columns: Vec<(f32, f32)> = match shape.spread {
+    let mut columns: Vec<(f32, f32)> = match shape.spread {
         Some(spread) => (0..FALLOFF_COLUMNS)
             .map(|col| falloff_point(col as f32 / (FALLOFF_COLUMNS - 1) as f32, spread))
             .collect(),
         None => vec![(0.0, 1.0), (1.0, 1.0)],
     };
+
+    debug_assert!(
+        shape.hole.is_none() || shape.spread.is_none(),
+        "a hole is only supported in a flat glow"
+    );
+    let hole = shape
+        .hole
+        .filter(|_| shape.spread.is_none())
+        .and_then(|hole| grid_hole(shape, hole))
+        .map(|hole| {
+            // Colors between rows are mixed in linear light, as `densify_rows` does.
+            let mix_color =
+                |a: Rgb, b: Rgb, t: f32| [0, 1, 2].map(|ch| egui::lerp(a[ch]..=b[ch], t));
+            let mix_weight = |a: f32, b: f32, t: f32| egui::lerp(a..=b, t);
+            GridHole {
+                along: (
+                    cut_line(&mut rows, hole.along.0, mix_color),
+                    cut_line(&mut rows, hole.along.1, mix_color),
+                ),
+                dist: (
+                    cut_line(&mut columns, hole.dist.0, mix_weight),
+                    cut_line(&mut columns, hole.dist.1, mix_weight),
+                ),
+            }
+        });
 
     let mut mesh = Mesh::default();
     for &(along, color) in &rows {
@@ -140,6 +225,17 @@ pub fn glow_mesh(shape: &MeshShape, colors: &[Rgb], look: &MeshLook) -> Mesh {
     let width = columns.len() as u32;
     for row in 0..rows.len() as u32 - 1 {
         for col in 0..width - 1 {
+            if let Some(hole) = &hole {
+                let along = (rows[row as usize].0 + rows[row as usize + 1].0) / 2.0;
+                let dist = (columns[col as usize].0 + columns[col as usize + 1].0) / 2.0;
+                if along > hole.along.0
+                    && along < hole.along.1
+                    && dist > hole.dist.0
+                    && dist < hole.dist.1
+                {
+                    continue;
+                }
+            }
             let i = row * width + col;
             let below = i + width;
             mesh.add_triangle(i, i + 1, below);
@@ -159,6 +255,7 @@ mod tests {
             anchor,
             along: (0.0, 1.0),
             spread: Some(0.1),
+            hole: None,
         }
     }
 
@@ -310,6 +407,7 @@ mod tests {
             anchor: Edge::Right,
             along: (0.0, 1.0),
             spread: None,
+            hole: None,
         };
         let mesh = glow_mesh(&flat, &[[1.0; 3]], &look(GlowMode::Overlay));
         // Two columns per row, the same alpha at the anchor and at the far side.
@@ -322,6 +420,178 @@ mod tests {
                 .iter()
                 .all(|v| rect.expand(0.01).contains(v.pos))
         );
+    }
+
+    // A bar of 100 x 40 points at (10, 20) with a flat glow, as the bars glow draws it.
+    fn bar(anchor: Edge, hole: Option<Rect>) -> MeshShape {
+        MeshShape {
+            rect: Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(100.0, 40.0)),
+            anchor,
+            along: (0.0, 1.0),
+            spread: None,
+            hole,
+        }
+    }
+
+    const COLORS: [Rgb; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+    fn cut_mesh(anchor: Edge, hole: Option<Rect>) -> Mesh {
+        glow_mesh(&bar(anchor, hole), &COLORS, &look(GlowMode::Overlay))
+    }
+
+    fn triangle_centers(mesh: &Mesh) -> Vec<Pos2> {
+        mesh.indices
+            .chunks(3)
+            .map(|t| {
+                let p = |i: u32| mesh.vertices[i as usize].pos.to_vec2();
+                ((p(t[0]) + p(t[1]) + p(t[2])) / 3.0).to_pos2()
+            })
+            .collect()
+    }
+
+    fn area(mesh: &Mesh) -> f32 {
+        mesh.indices
+            .chunks(3)
+            .map(|t| {
+                let p = |i: u32| mesh.vertices[i as usize].pos;
+                let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+                ((b - a).x * (c - a).y - (b - a).y * (c - a).x).abs() / 2.0
+            })
+            .sum()
+    }
+
+    fn hole_rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
+        Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1))
+    }
+
+    #[test]
+    fn no_hole_or_one_outside_is_the_same_mesh() {
+        for anchor in Edge::ALL {
+            let plain = cut_mesh(anchor, None);
+            for outside in [
+                hole_rect(200.0, 200.0, 300.0, 300.0),
+                // Touches the bar along a line only.
+                hole_rect(110.0, 20.0, 150.0, 60.0),
+            ] {
+                let mesh = cut_mesh(anchor, Some(outside));
+                assert_eq!(mesh.vertices, plain.vertices, "{anchor:?}");
+                assert_eq!(mesh.indices, plain.indices, "{anchor:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_hole_takes_exactly_its_area_out_of_every_bar() {
+        // Off center, towards the outer edge of each bar, so a mirrored depth shows.
+        let rect = bar(Edge::Left, None).rect;
+        let holes = [
+            hole_rect(20.0, 25.0, 50.0, 40.0),
+            hole_rect(60.0, 45.0, 100.0, 58.0),
+            hole_rect(15.0, 22.0, 35.0, 33.0),
+            hole_rect(80.0, 48.0, 105.0, 55.0),
+        ];
+        for anchor in Edge::ALL {
+            let full = area(&cut_mesh(anchor, None));
+            assert!((full - rect.area()).abs() < 1e-2);
+            for hole in holes {
+                let mesh = cut_mesh(anchor, Some(hole));
+                for center in triangle_centers(&mesh) {
+                    assert!(!hole.contains(center), "{anchor:?} {hole:?} {center:?}");
+                }
+                let expected = rect.area() - hole.intersect(rect).area();
+                assert!(
+                    (area(&mesh) - expected).abs() < 1e-1,
+                    "{anchor:?} {hole:?}: {} vs {expected}",
+                    area(&mesh)
+                );
+                // The cut is on grid lines: vertices on all four sides of the hole.
+                for x in [hole.left(), hole.right()] {
+                    assert!(mesh.vertices.iter().any(|v| (v.pos.x - x).abs() < 1e-3));
+                }
+                for y in [hole.top(), hole.bottom()] {
+                    assert!(mesh.vertices.iter().any(|v| (v.pos.y - y).abs() < 1e-3));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_hole_adds_two_rows_and_two_columns() {
+        let plain = cut_mesh(Edge::Bottom, None);
+        let cut = cut_mesh(Edge::Bottom, Some(hole_rect(33.0, 30.0, 71.0, 45.0)));
+        let rows = (COLORS.len() + 2 - 1) * ALONG_SUBDIVISIONS + 1;
+        assert_eq!(plain.vertices.len(), rows * 2);
+        assert_eq!(cut.vertices.len(), (rows + 2) * (2 + 2));
+    }
+
+    #[test]
+    fn a_hole_on_an_existing_row_adds_no_row() {
+        // The bar is 100 wide at x = 10: its left side is the first row, and x = 60 is the
+        // center of the middle segment. Only the right side (x = 75) is a new row.
+        let rows = (COLORS.len() + 2 - 1) * ALONG_SUBDIVISIONS + 1;
+        let mesh = cut_mesh(Edge::Bottom, Some(hole_rect(10.0, 30.0, 75.0, 45.0)));
+        assert_eq!(mesh.vertices.len(), (rows + 1) * 4);
+        let mesh = cut_mesh(Edge::Bottom, Some(hole_rect(10.0, 30.0, 60.0, 45.0)));
+        assert_eq!(mesh.vertices.len(), rows * 4);
+    }
+
+    #[test]
+    fn the_colors_of_a_new_row_are_mixed_in_linear_light() {
+        let plain = cut_mesh(Edge::Bottom, None);
+        let cut = cut_mesh(Edge::Bottom, Some(hole_rect(40.0, 30.0, 41.0, 45.0)));
+        // Every vertex of the plain mesh is still there, unchanged.
+        for v in &plain.vertices {
+            assert!(cut.vertices.contains(v), "{v:?}");
+        }
+        let new_row = cut
+            .vertices
+            .iter()
+            .find(|v| (v.pos.x - 40.0).abs() < 1e-3)
+            .expect("a vertex on the new line");
+        // The color is a mix of two plain rows: it is between them in every channel.
+        let lo = plain
+            .vertices
+            .iter()
+            .filter(|v| v.pos.x < 40.0)
+            .max_by(|a, b| a.pos.x.total_cmp(&b.pos.x))
+            .unwrap();
+        let hi = plain
+            .vertices
+            .iter()
+            .filter(|v| v.pos.x > 40.0)
+            .min_by(|a, b| a.pos.x.total_cmp(&b.pos.x))
+            .unwrap();
+        let between = |c: u8, a: u8, b: u8| c >= a.min(b).saturating_sub(1) && c <= a.max(b) + 1;
+        assert!(between(new_row.color.r(), lo.color.r(), hi.color.r()));
+        assert!(between(new_row.color.g(), lo.color.g(), hi.color.g()));
+    }
+
+    #[test]
+    fn a_hole_over_the_whole_bar_leaves_nothing() {
+        let rect = bar(Edge::Bottom, None).rect;
+        for anchor in Edge::ALL {
+            let mesh = cut_mesh(anchor, Some(rect.expand(5.0)));
+            assert!(mesh.indices.is_empty(), "{anchor:?}");
+        }
+    }
+
+    #[test]
+    fn a_hole_across_the_whole_depth_cuts_the_bar_in_two() {
+        // Left bar (anchored at its right side): a band of full height, 30..60 across.
+        let rect = bar(Edge::Bottom, None).rect;
+        let hole = hole_rect(40.0, rect.top() - 5.0, 70.0, rect.bottom() + 5.0);
+        let mesh = cut_mesh(Edge::Bottom, Some(hole));
+        let expected = rect.area() - 30.0 * rect.height();
+        assert!((area(&mesh) - expected).abs() < 1e-1);
+        assert!(triangle_centers(&mesh).iter().all(|c| !hole.contains(*c)));
+    }
+
+    #[test]
+    fn a_hole_in_a_corner_is_cut_off_the_corner() {
+        let rect = bar(Edge::Top, None).rect;
+        let hole = hole_rect(rect.right() - 20.0, rect.bottom() - 10.0, 500.0, 500.0);
+        let mesh = cut_mesh(Edge::Top, Some(hole));
+        assert!((area(&mesh) - (rect.area() - 200.0)).abs() < 1e-1);
     }
 
     #[test]

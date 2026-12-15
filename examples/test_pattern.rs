@@ -119,6 +119,12 @@ impl eframe::App for Pattern {
         if self.mode == Mode::BarsCycle {
             draw_subtitles(ui.painter(), screen, time - start);
         }
+        if self.mode == Mode::Letterbox {
+            // Always there, for the cutout of the glow. Narrow: the bars are found from the
+            // columns at 0.1, 0.3, 0.5, 0.7 and 0.9 of the width, and a strip over three of
+            // them (as the one of bars-cycle) would hide the bar from the detector.
+            subtitle_strip(ui.painter(), screen, 0.28);
+        }
         let frozen = self.mode == Mode::Burst && time - start >= BURST_SECONDS;
         let (cols, rows) = GRID;
         for row in 0..rows {
@@ -297,10 +303,15 @@ fn draw_subtitles(painter: &egui::Painter, screen: Rect, elapsed: f32) {
     if !letterbox || elapsed % 3.0 >= 1.0 {
         return;
     }
+    subtitle_strip(painter, screen, 0.4);
+}
+
+/// A white strip in the middle of the lower bar, `width` of the screen wide.
+fn subtitle_strip(painter: &egui::Painter, screen: Rect, width: f32) {
     let bar = screen.height() * LETTERBOX_BAR;
     let strip = Rect::from_center_size(
         egui::pos2(screen.center().x, screen.bottom() - bar / 2.0),
-        egui::vec2(screen.width() * 0.4, bar * 0.3),
+        egui::vec2(screen.width() * width, bar * 0.3),
     );
     painter.rect_filled(strip, 0.0, Color32::WHITE);
 }

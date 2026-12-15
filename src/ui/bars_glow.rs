@@ -6,7 +6,7 @@ use super::glow_mesh::{MeshLook, MeshShape, glow_mesh};
 use super::glow_window::{FADE_MAX_STEP_SECS, animation_frame, eased, fade_step};
 use super::hover::{HoverReader, Target};
 use super::overlay::{OverlayKind, OverlayState, overlay_builder};
-use crate::config::{BlackBarsConfig, Config, Edge, GlowMode};
+use crate::config::{BlackBarsConfig, Config, Cutout, Edge, GlowMode};
 use crate::display::layout::{BarRect, Insets, bar_rects, source_insets};
 use crate::display::{MonitorInfo, PxRect};
 use crate::glow::bus::ColorBus;
@@ -76,6 +76,8 @@ pub struct BarsGlowSpec {
     /// A bar's glow fades out while the cursor is on that bar.
     pub fade_on_hover: bool,
     pub fade_ms: f32,
+    /// Where the glow is not drawn; `None` when that is off.
+    pub cutout: Option<Cutout>,
 }
 
 impl BarsGlowSpec {
@@ -96,6 +98,10 @@ impl BarsGlowSpec {
             animation_frame: animation_frame(config.capture.target_fps),
             fade_on_hover: config.bars_glow.fade_on_hover,
             fade_ms: look.fade_ms,
+            cutout: config
+                .bars_glow
+                .cutout_enabled
+                .then(|| config.bars_glow.cutout.normalized()),
         }
     }
 
@@ -165,6 +171,14 @@ fn to_points(window: Rect, size: (u32, u32), bar: PxRect) -> Rect {
         window.min + egui::vec2(bar.left as f32 * sx, bar.top as f32 * sy),
         window.min + egui::vec2(bar.right as f32 * sx, bar.bottom as f32 * sy),
     )
+}
+
+/// The cutout (percent of the monitor) in the points of the window, whatever its scale.
+fn cutout_points(window: Rect, cutout: Cutout) -> Rect {
+    let at = |x: f32, y: f32| {
+        window.min + egui::vec2(x / 100.0 * window.width(), y / 100.0 * window.height())
+    };
+    Rect::from_min_max(at(cutout.x0, cutout.y0), at(cutout.x1, cutout.y1))
 }
 
 /// The windows of all sources, and what decides how long each lives.
@@ -391,6 +405,7 @@ fn render(
             anchor: edge.opposite(),
             along: bar.along,
             spread: None,
+            hole: spec.cutout.map(|c| cutout_points(window, c)),
         };
         let look = MeshLook {
             backing: GlowMode::Overlay,
@@ -398,11 +413,11 @@ fn render(
             black_transparent: spec.black_transparent,
             fade,
         };
-        ui.painter().add(Shape::mesh(glow_mesh(
-            &shape,
-            edge_state.smoother.colors(),
-            &look,
-        )));
+        let mesh = glow_mesh(&shape, edge_state.smoother.colors(), &look);
+        // A cutout over the whole bar leaves no triangles (the vertices stay).
+        if !mesh.indices.is_empty() {
+            ui.painter().add(Shape::mesh(mesh));
+        }
     }
     state.fade_time = fading.then_some(now);
 
@@ -558,6 +573,63 @@ mod tests {
         };
         assert_eq!(at(1600.0, 800.0).max, egui::pos2(1600.0, 80.0));
         assert_eq!(at(2000.0, 1000.0).max, egui::pos2(2000.0, 100.0));
+    }
+
+    #[test]
+    fn the_cutout_is_in_the_spec_only_when_enabled() {
+        let monitor = monitor_at(0);
+        let mut config = Config::default();
+        config.bars_glow.cutout = Cutout {
+            x0: 20.0,
+            y0: 90.0,
+            x1: 80.0,
+            y1: 99.0,
+        };
+        let off = BarsGlowSpec::new(&monitor, &config);
+        assert_eq!(off.cutout, None);
+        config.bars_glow.cutout_enabled = true;
+        let on = BarsGlowSpec::new(&monitor, &config);
+        assert_eq!(on.cutout, Some(config.bars_glow.cutout));
+        assert_ne!(on, off);
+
+        // A broken value from the UI is made valid for the drawing.
+        config.bars_glow.cutout.x0 = f32::NAN;
+        let fixed = BarsGlowSpec::new(&monitor, &config);
+        assert_eq!(fixed.cutout, Some(Cutout::default()));
+    }
+
+    #[test]
+    fn a_cutout_does_not_change_whether_there_are_bars() {
+        let monitor = monitor_at(0);
+        let bus = ColorBus::new(egui::Context::default());
+        let mut config = Config::default();
+        config.capture.black_bars = manual(10.0, 0.0);
+        let plain = BarsGlowSpec::new(&monitor, &config);
+        bus.publish(ZoneKey::Bars(plain.source, Edge::Top), vec![[1.0; 3]]);
+        config.bars_glow.cutout_enabled = true;
+        let cut = BarsGlowSpec::new(&monitor, &config);
+        assert_eq!(cut.has_bars(&bus), plain.has_bars(&bus));
+        assert_eq!(cut.hover_targets(&bus), plain.hover_targets(&bus));
+    }
+
+    #[test]
+    fn a_cutout_lands_in_the_window_whatever_its_scale() {
+        let cutout = Cutout {
+            x0: 10.0,
+            y0: 80.0,
+            x1: 60.0,
+            y1: 100.0,
+        };
+        let at = |w: f32, h: f32| {
+            cutout_points(
+                Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(w, h)),
+                cutout,
+            )
+        };
+        let near = |a: egui::Pos2, b: egui::Pos2| (a - b).length() < 1e-2;
+        assert!(near(at(1600.0, 800.0).min, egui::pos2(160.0, 640.0)));
+        assert!(near(at(1600.0, 800.0).max, egui::pos2(960.0, 800.0)));
+        assert!(near(at(2000.0, 1000.0).max, egui::pos2(1200.0, 1000.0)));
     }
 
     #[test]
