@@ -38,7 +38,8 @@ pub struct SideGlowApp {
     bus: Arc<ColorBus>,
     capture: CaptureService,
     glows: HashMap<OutputKey, GlowWindow>,
-    previews: HashMap<OutputKey, ZonePreview>,
+    /// Keyed by the handle of the source monitor.
+    previews: HashMap<isize, ZonePreview>,
     tray: Tray,
     show_settings: bool,
     /// The settings were asked for again and should come to the front.
@@ -245,15 +246,26 @@ impl SideGlowApp {
         }
         self.glows = glows;
 
+        // One preview layer per source monitor, whatever the number of its outputs.
         let mut previews = HashMap::new();
         if self.config.show_zone_preview {
+            let mut by_source: Vec<(isize, Vec<&ResolvedOutput>)> = Vec::new();
             for output in active {
-                let reported = self
-                    .bus
-                    .bars(output.source.handle)
-                    .map(|b| (b.insets, b.frame));
-                let spec = PreviewSpec::new(output, preview_insets(output, reported));
-                let preview = match self.previews.remove(&output.key) {
+                match by_source
+                    .iter_mut()
+                    .find(|(handle, _)| *handle == output.source.handle)
+                {
+                    Some((_, group)) => group.push(output),
+                    None => by_source.push((output.source.handle, vec![output])),
+                }
+            }
+            for (handle, group) in by_source {
+                let reported = self.bus.bars(handle).map(|b| (b.insets, b.frame));
+                let insets = preview_insets(group[0], reported);
+                let Some(spec) = PreviewSpec::new(&group, insets) else {
+                    continue;
+                };
+                let preview = match self.previews.remove(&handle) {
                     Some(mut preview) => {
                         if preview.set_spec(spec) {
                             preview.request_repaint(ctx);
@@ -263,7 +275,7 @@ impl SideGlowApp {
                     None => ZonePreview::new(spec),
                 };
                 preview.show(ctx);
-                previews.insert(output.key, preview);
+                previews.insert(handle, preview);
             }
         }
         self.previews = previews;

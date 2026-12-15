@@ -16,8 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   black. Auto looks at a few lines of the screen four times a second and needs the same bar on
   both sides, so subtitles and player controls are not taken for bars. Off by default. With
   aligned mapping, the zones keep facing the neighbouring monitor, and what faces a bar gets
-  the color at the edge of the picture. The zone frames follow the bars in use, found ones
-  too, and show their size in pixels.
+  the color at the edge of the picture. The capture zone preview is now one transparent layer
+  per source monitor: it shows the zones with their depth in pixels, the bars in use (found
+  ones too) with their sizes, a dashed outline of the picture and a summary in the middle.
 - `letterbox`, `pillarbox` and `bars-cycle` modes in the `test_pattern` example.
 - "Hide capture zones from screenshots" setting (on by default), separate from the one for the glow.
 - Only one SideGlow runs at a time; starting it again opens the settings of the running one.
@@ -34,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The glow and zone windows were opaque (black or white rectangles instead of a transparent
+  layer); they are now really transparent and have no shadow.
+- The settings window flashed white when the glow was resumed after a pause.
 - A config file that can't be read, or that comes from a newer version, is no longer
   overwritten. An invalid config is reported in the settings window, with the path of its
   backup. A failed save is reported and retried.
