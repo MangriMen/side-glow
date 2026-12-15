@@ -20,7 +20,10 @@ pub const BLACK_BARS: &str = "Black bars around the picture, like the ones of a 
     same on both sides (subtitles, a player's controls) are not taken for bars, and a change \
     takes about a second. It is only checked while the screen changes, so a paused video is \
     not re-checked until something moves.\n\
-    Manual: you set the bars.";
+    Manual: you set the bars.\n\
+    Only the segments of a glow that face a bar are affected: they take the colors at the edge \
+    of the picture instead of black. The segments that face the picture look the same in every \
+    mode.";
 pub const BARS_THRESHOLD: &str = "Pixels up to this brightness (0-255) count as black. Raise \
     it if the bars of a video are not quite black. Dark backgrounds around a window count \
     as bars too.";
