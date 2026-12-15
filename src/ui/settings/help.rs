@@ -18,7 +18,8 @@ pub const BLACK_BARS: &str = "Black bars around the picture, like the ones of a 
     Off: the whole screen is the picture.\n\
     Auto: the bars are found by looking at a few lines of the screen. Bars that are not the \
     same on both sides (subtitles, a player's controls) are not taken for bars, and a change \
-    takes about a second.\n\
+    takes about a second. It is only checked while the screen changes, so a paused video is \
+    not re-checked until something moves.\n\
     Manual: you set the bars.";
 pub const BARS_THRESHOLD: &str = "Pixels up to this brightness (0-255) count as black. Raise \
     it if the bars of a video are not quite black. Dark backgrounds around a window count \

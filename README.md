@@ -59,7 +59,9 @@ own for that.
 With **Black bars** on Auto, a few lines of the captured monitor are checked four times a
 second. Bars that are the same on both sides of the picture are found; uneven ones (subtitles,
 player controls) are not taken for bars. A change takes about a second to be applied. Dark
-backgrounds around a window count as bars as well.
+backgrounds around a window count as bars as well. Checks happen only when the screen changes,
+so a still image or a paused video is not re-checked until something moves. A picture smaller
+than about 40% of the screen is not found; use Manual for that.
 
 ## Requirements
 
