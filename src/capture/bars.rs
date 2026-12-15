@@ -27,6 +27,10 @@ const MIN_LINES: usize = 3;
 const SETTLE_READINGS: u32 = 4;
 /// Readings this close (in pixels) are the same reading.
 const SAME_PX: u32 = 2;
+/// The outermost pixels of a line are not looked at: a one pixel window border or an
+/// artifact of the display at the edge of the frame is not part of the picture. Not applied to
+/// lines too short to spare them.
+const EDGE_GUARD: usize = 2;
 /// A run of agreeing readings is dropped if the next one comes later than this: a few
 /// matches far apart say nothing about the picture.
 const STALE: Duration = Duration::from_secs(2);
@@ -66,12 +70,23 @@ pub fn extract_rows(data: &[u8], row_pitch: usize, width: usize, count: usize) -
 }
 
 /// How many pixels are black at the start and at the end of a line, or `None` if the whole
-/// line is black. A pixel is black up to and including `threshold`.
+/// line is black. A pixel is black up to and including `threshold`. The outermost
+/// `EDGE_GUARD` pixels are skipped: a line that is lit from there on has no bar.
 pub fn scan_line(line: &[u8], threshold: u32) -> Option<(u32, u32)> {
+    let guard = if line.len() >= 16 * EDGE_GUARD {
+        EDGE_GUARD
+    } else {
+        0
+    };
+    let inner = &line[guard..line.len() - guard];
     let lit = |&b: &u8| u32::from(b) > threshold;
-    let first = line.iter().position(lit)?;
-    let last = line.iter().rposition(lit)?;
-    Some((first as u32, (line.len() - 1 - last) as u32))
+    let first = inner.iter().position(lit)?;
+    let last = inner.iter().rposition(lit)?;
+    // `first` and `last` count from the guard; a lit pixel right behind it means no bar.
+    let start = if first == 0 { 0 } else { first + guard };
+    let end = inner.len() - 1 - last;
+    let end = if end == 0 { 0 } else { end + guard };
+    Some((start as u32, end as u32))
 }
 
 fn median(values: &mut [u32]) -> u32 {
@@ -236,6 +251,23 @@ mod tests {
         assert_eq!(scan_line(&[], 24), None);
         // The picture reaches the very edge on one side only.
         assert_eq!(scan_line(&line(100, 0, 7), 24), Some((0, 7)));
+    }
+
+    #[test]
+    fn a_border_at_the_edge_of_the_frame_is_not_the_picture() {
+        // A one pixel window border, gray like the real one on the display.
+        let mut l = line(2560, 320, 320);
+        l[0] = 78;
+        l[2559] = 80;
+        assert_eq!(scan_line(&l, 24), Some((320, 320)));
+        // Without a bar the border doesn't make one either.
+        let mut l = vec![BRIGHT; 2560];
+        l[0] = 0;
+        l[1] = 0;
+        assert_eq!(scan_line(&l, 24), Some((0, 0)));
+        // Two black pixels are as good as none; three are the start of a bar.
+        l[2] = 0;
+        assert_eq!(scan_line(&l, 24), Some((3, 0)));
     }
 
     #[test]

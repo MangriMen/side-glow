@@ -127,10 +127,20 @@ impl eframe::App for Pattern {
                 ui.painter().rect_filled(cell, 0.0, color);
             }
         }
+        if matches!(
+            self.mode,
+            Mode::Letterbox | Mode::Pillarbox | Mode::BarsCycle
+        ) {
+            draw_marker(ui.painter(), rect, time);
+        }
 
         match self.mode {
-            Mode::Static | Mode::Letterbox | Mode::Pillarbox => {}
-            Mode::BarsCycle => ui.ctx().request_repaint_after(Duration::from_millis(100)),
+            Mode::Static => {}
+            // Moving video: the capture only delivers a frame when the screen changes, and
+            // the bars are found from several frames.
+            Mode::Letterbox | Mode::Pillarbox | Mode::BarsCycle => {
+                ui.ctx().request_repaint_after(Duration::from_millis(100));
+            }
             Mode::Slow => ui.ctx().request_repaint(),
             Mode::Fast => {
                 self.tick += 1;
@@ -166,6 +176,19 @@ fn picture_rect(mode: Mode, screen: Rect, elapsed: f32) -> Rect {
         Mode::Pillarbox => screen.shrink2(egui::vec2(screen.width() * PILLARBOX_BAR, 0.0)),
         _ => screen,
     }
+}
+
+/// A small square that moves around the middle of the picture, far from its edges, so the
+/// screen changes the way it does while a video plays.
+fn draw_marker(painter: &egui::Painter, picture: Rect, time: f32) {
+    let offset = (time * 2.0).sin() * picture.width() * 0.1;
+    let size = picture.height().min(picture.width()) * 0.04;
+    let center = picture.center() + egui::vec2(offset, 0.0);
+    painter.rect_filled(
+        Rect::from_center_size(center, egui::vec2(size, size)),
+        0.0,
+        Color32::WHITE,
+    );
 }
 
 /// A bright strip in the middle of the lower bar for one second out of three, like subtitles.
