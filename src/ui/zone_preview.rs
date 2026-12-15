@@ -3,7 +3,7 @@
 use super::overlay::{OverlayKind, OverlayState, overlay_builder};
 use crate::config::OutputKey;
 use crate::display::PxRect;
-use crate::display::layout::{ResolvedOutput, zone_rect};
+use crate::display::layout::{Insets, ResolvedOutput, zone_rect};
 use eframe::egui::{self, Color32, Stroke, StrokeKind, ViewportId};
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -13,17 +13,21 @@ pub struct PreviewSpec {
     pub key: OutputKey,
     pub title: String,
     pub rect: PxRect,
+    /// Black bars the zone sits inside; shown as a caption when there are any.
+    pub insets: Insets,
     pub scale: f32,
     pub segments: u32,
     pub along_y: bool,
 }
 
 impl PreviewSpec {
-    pub fn new(output: &ResolvedOutput) -> Self {
+    /// `insets`: the black bars the capture uses, see `preview_insets`.
+    pub fn new(output: &ResolvedOutput, insets: Insets) -> Self {
         Self {
             key: output.key,
             title: format!("SideGlow zone {:016x}", output.key.0),
-            rect: zone_rect(output),
+            rect: zone_rect(output, insets),
+            insets,
             scale: output.source.scale,
             segments: output.segment_count,
             along_y: output.config.source_edge.is_vertical(),
@@ -91,4 +95,26 @@ fn paint(ui: &egui::Ui, spec: &PreviewSpec) {
             painter.vline(x, rect.y_range(), divider);
         }
     }
+
+    if let Some(text) = bars_caption(&spec.insets) {
+        let font = egui::FontId::monospace(11.0);
+        painter.text(
+            rect.left_top() + egui::vec2(4.0, 3.0),
+            egui::Align2::LEFT_TOP,
+            text,
+            font,
+            Color32::WHITE,
+        );
+    }
+}
+
+/// The bars in pixels, e.g. `bars px\nT130 B130\nL0 R0`; `None` without bars.
+fn bars_caption(insets: &Insets) -> Option<String> {
+    if *insets == Insets::default() {
+        return None;
+    }
+    Some(format!(
+        "bars px\nT{} B{}\nL{} R{}",
+        insets.top, insets.bottom, insets.left, insets.right
+    ))
 }

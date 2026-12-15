@@ -3,7 +3,7 @@ use super::sampler::{StripSampler, ZoneSampler};
 use super::{SourcePlan, zone_geometry};
 use crate::config::BlackBarsMode;
 use crate::display::layout::{Insets, content_rect};
-use crate::glow::bus::ColorBus;
+use crate::glow::bus::{ColorBus, SourceBars};
 use parking_lot::{Condvar, Mutex};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -266,6 +266,13 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
                 BlackBarsMode::Auto => bars.insets(),
                 BlackBarsMode::Manual => Insets::from_manual(width, height, &plan.bars.manual),
             };
+            self.shared.bus.publish_bars(
+                plan.monitor.handle,
+                SourceBars {
+                    insets,
+                    frame: (width, height),
+                },
+            );
             // The rectangle and the segments are decided here, with the copy, and stay with it
             // until it is read, even if the bars change before a late frame is published.
             let content = content_rect(width, height, insets);

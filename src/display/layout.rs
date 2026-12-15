@@ -266,7 +266,7 @@ pub fn project_onto_content(fraction: f32, len: u32, start: u32, content_len: u3
     (px / content_len.max(1) as f32).clamp(0.0, 1.0)
 }
 
-/// The bars the preview can know about: only manual ones, as the detected bars live in the
+/// The bars known without a capture: only manual ones, as the detected bars live in the
 /// capture session.
 pub fn static_insets(output: &ResolvedOutput, width: u32, height: u32) -> Insets {
     match output.bars.mode {
@@ -275,11 +275,37 @@ pub fn static_insets(output: &ResolvedOutput, width: u32, height: u32) -> Insets
     }
 }
 
-/// The sampled part of the source monitor, in virtual desktop pixels.
-pub fn zone_rect(output: &ResolvedOutput) -> PxRect {
+/// The bars the capture is using for the source of `output`, in the pixels of its frame
+/// (`reported`: the bars and the frame size), scaled to the monitor's rectangle if the
+/// frame is of another size. Only detected bars are taken from the capture: the others
+/// follow the settings at once, and a still screen sends no frame to report a change.
+/// Before the first frame, the static bars.
+pub fn preview_insets(output: &ResolvedOutput, reported: Option<(Insets, (u32, u32))>) -> Insets {
     let src = &output.source.rect;
     let (width, height) = (src.width().max(0) as u32, src.height().max(0) as u32);
-    let content = content_rect(width, height, static_insets(output, width, height));
+    let reported = reported.filter(|_| output.bars.mode == BlackBarsMode::Auto);
+    let Some((insets, (frame_w, frame_h))) = reported else {
+        return static_insets(output, width, height);
+    };
+    if (frame_w, frame_h) == (width, height) || frame_w == 0 || frame_h == 0 {
+        return insets;
+    }
+    let scale =
+        |px: u32, from: u32, to: u32| (u64::from(px) * u64::from(to) / u64::from(from)) as u32;
+    Insets {
+        top: scale(insets.top, frame_h, height),
+        bottom: scale(insets.bottom, frame_h, height),
+        left: scale(insets.left, frame_w, width),
+        right: scale(insets.right, frame_w, width),
+    }
+}
+
+/// The sampled part of the source monitor, in virtual desktop pixels, for a picture with
+/// the bars `insets`.
+pub fn zone_rect(output: &ResolvedOutput, insets: Insets) -> PxRect {
+    let src = &output.source.rect;
+    let (width, height) = (src.width().max(0) as u32, src.height().max(0) as u32);
+    let content = content_rect(width, height, insets);
     let (x0, y0, x1, y1) =
         capture_zone_in(content, output.config.source_edge, output.zone_depth_px);
     let mut rect = PxRect {
@@ -677,14 +703,47 @@ mod tests {
         output.config.source_edge = Edge::Right;
         output.zone_depth_px = 100;
         // Pillarbox 256 px each: the zone is the right edge of the picture, over its height.
-        assert_eq!(zone_rect(&output), PxRect::new(2204, 0, 100, 1440));
+        let rect = |output: &ResolvedOutput| zone_rect(output, preview_insets(output, None));
+        assert_eq!(rect(&output), PxRect::new(2204, 0, 100, 1440));
 
-        // Bars that are off, or only found automatically, don't move the zone.
+        // Auto bars that no frame has reported yet don't move the zone.
         output.bars = BlackBarsConfig {
             mode: BlackBarsMode::Auto,
             ..manual_bars(0.0, 0.0, 10.0, 10.0)
         };
-        assert_eq!(zone_rect(&output), PxRect::new(2460, 0, 100, 1440));
+        assert_eq!(rect(&output), PxRect::new(2460, 0, 100, 1440));
+    }
+
+    #[test]
+    fn the_preview_zone_follows_reported_bars() {
+        let auto = BlackBarsConfig {
+            mode: BlackBarsMode::Auto,
+            ..Default::default()
+        };
+        let mut output = zone_output(SegmentMapping::Stretch, auto);
+        output.config.source_edge = Edge::Right;
+        output.zone_depth_px = 100;
+        let (w, h) = (
+            output.source.rect.width() as u32,
+            output.source.rect.height() as u32,
+        );
+        let found = Insets::symmetric(0, 256);
+        let insets = preview_insets(&output, Some((found, (w, h))));
+        assert_eq!(insets, found);
+        assert_eq!(zone_rect(&output, insets), PxRect::new(2204, 0, 100, 1440));
+
+        // A frame of half the size has bars of half the size on the monitor.
+        let half = preview_insets(&output, Some((Insets::symmetric(0, 128), (w / 2, h / 2))));
+        assert_eq!(half, found);
+        // Nothing is reported for an empty frame.
+        assert_eq!(preview_insets(&output, Some((found, (0, 0)))), found);
+
+        // With the bars off, a stale report is ignored.
+        output.bars.mode = BlackBarsMode::Off;
+        assert_eq!(
+            preview_insets(&output, Some((found, (w, h)))),
+            Insets::default()
+        );
     }
 
     #[test]
@@ -694,14 +753,14 @@ mod tests {
         output.config.source_edge = Edge::Right;
         output.zone_depth_px = 100;
         // The target faces 0.25..0.75 of the source, 360..1080 px; the picture is 173..1267.
-        let rect = zone_rect(&output);
+        let rect = zone_rect(&output, preview_insets(&output, None));
         assert_eq!((rect.top, rect.bottom), (360, 1080));
 
         // A target that starts above the picture is pressed to the picture's top.
         let mut output = zone_output(SegmentMapping::Aligned, manual_bars(40.0, 0.0, 0.0, 0.0));
         output.config.source_edge = Edge::Right;
         output.segments.source = (0.0, 0.75);
-        let rect = zone_rect(&output);
+        let rect = zone_rect(&output, preview_insets(&output, None));
         assert_eq!((rect.top, rect.bottom), (576, 1080));
     }
 

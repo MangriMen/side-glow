@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   black. Auto looks at a few lines of the screen four times a second and needs the same bar on
   both sides, so subtitles and player controls are not taken for bars. Off by default. With
   aligned mapping, the zones keep facing the neighbouring monitor, and what faces a bar gets
-  the color at the edge of the picture. The zone frames show manual bars only for now.
+  the color at the edge of the picture. The zone frames follow the bars in use, found ones
+  too, and show their size in pixels.
 - `letterbox`, `pillarbox` and `bars-cycle` modes in the `test_pattern` example.
 - "Hide capture zones from screenshots" setting (on by default), separate from the one for the glow.
 - Only one SideGlow runs at a time; starting it again opens the settings of the running one.

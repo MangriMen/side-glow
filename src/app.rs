@@ -2,6 +2,7 @@ use crate::autostart;
 use crate::capture::{CaptureService, plan_sources};
 use crate::config::store::ConfigStore;
 use crate::config::{Config, MonitorId, OutputKey};
+use crate::display::layout::preview_insets;
 use crate::display::layout::{self, ResolvedOutput};
 use crate::display::{self, MonitorInfo};
 use crate::glow::bus::ColorBus;
@@ -208,6 +209,8 @@ impl SideGlowApp {
         let plans = plan_sources(active, capture.target_fps, capture.sample_stride);
         let wake = self.capture.sync(&plans);
         self.bus.retain(|key| active.iter().any(|o| o.key == key));
+        self.bus
+            .retain_bars(|source| active.iter().any(|o| o.source.handle == source));
 
         // Overlays apply the setting in their own pass, so they need waking when it changes.
         if set_hide_from_capture(OverlayKind::Glow, self.config.hide_from_capture) {
@@ -245,7 +248,11 @@ impl SideGlowApp {
         let mut previews = HashMap::new();
         if self.config.show_zone_preview {
             for output in active {
-                let spec = PreviewSpec::new(output);
+                let reported = self
+                    .bus
+                    .bars(output.source.handle)
+                    .map(|b| (b.insets, b.frame));
+                let spec = PreviewSpec::new(output, preview_insets(output, reported));
                 let preview = match self.previews.remove(&output.key) {
                     Some(mut preview) => {
                         if preview.set_spec(spec) {
