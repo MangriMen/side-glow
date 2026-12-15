@@ -50,10 +50,33 @@ pub struct Config {
 }
 
 /// Glow on the black bars of a source monitor itself.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BarsGlowConfig {
     pub enabled: bool,
+    /// Maximum opacity of the glow on the bars.
+    #[serde(serialize_with = "pretty_f32::serialize")]
+    pub opacity: f32,
+    /// A bar's glow fades out while the cursor is on that bar (the controls of a player are
+    /// under it).
+    pub fade_on_hover: bool,
+}
+
+// By hand: a derived default would make the opacity 0 for a file that has `enabled` only.
+impl Default for BarsGlowConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            opacity: 1.0,
+            fade_on_hover: true,
+        }
+    }
+}
+
+impl BarsGlowConfig {
+    fn sanitize(&mut self) {
+        self.opacity = clamp_to(self.opacity, &OPACITY_RANGE, 1.0);
+    }
 }
 
 impl Default for Config {
@@ -80,6 +103,7 @@ impl Config {
         self.version = CONFIG_VERSION;
         self.capture.sanitize();
         self.look.sanitize();
+        self.bars_glow.sanitize();
         for output in &mut self.outputs {
             output.sanitize();
         }

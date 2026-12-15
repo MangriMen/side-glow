@@ -420,6 +420,20 @@ mod tests {
     }
 
     #[test]
+    fn the_glow_on_bars_keeps_its_defaults_for_missing_fields() {
+        // A file from PR 5 has `enabled` only: the glow must not turn invisible.
+        let config = parse("version = 3\n[bars_glow]\nenabled = true\n").unwrap();
+        assert!(config.bars_glow.enabled);
+        assert_eq!(config.bars_glow.opacity, 1.0);
+        assert!(config.bars_glow.fade_on_hover);
+
+        for (text, expected) in [("-1.0", 0.0), ("7.0", 1.0), ("nan", 1.0)] {
+            let config = parse(&format!("version = 3\n[bars_glow]\nopacity = {text}\n")).unwrap();
+            assert_eq!(config.bars_glow.opacity, expected, "{text}");
+        }
+    }
+
+    #[test]
     fn fade_time_is_clamped() {
         for (text, expected) in [
             ("fade_ms = -5.0", 0.0),

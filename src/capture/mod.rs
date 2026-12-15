@@ -7,8 +7,8 @@ pub mod sampler;
 use crate::config::{BlackBarsConfig, CaptureConfig, Edge, SegmentMapping};
 use crate::display::MonitorInfo;
 use crate::display::layout::{FrameRect, ResolvedOutput, capture_zone_in, project_onto_content};
-use crate::glow::ZoneKey;
 use crate::glow::bus::ColorBus;
+use crate::glow::{SourceId, ZoneKey};
 use handler::{CaptureFlags, ZoneCapture};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -134,7 +134,7 @@ pub fn add_bars_zones(
 ) {
     for monitor in sources {
         let zones = Edge::ALL.map(|edge| ZonePlan {
-            key: ZoneKey::Bars(monitor.handle, edge),
+            key: ZoneKey::Bars(SourceId::of(monitor), edge),
             edge,
             depth_px: capture.zone_depth_px,
             spans: even_spans(capture.segments),
@@ -592,6 +592,7 @@ mod tests {
 
         let mut config = Config::default();
         config.bars_glow.enabled = bars_glow;
+        config.capture.black_bars.mode = crate::config::BlackBarsMode::Auto;
         let sources = source_monitors(&config, monitors);
         config.outputs = auto_outputs(monitors, &sources, &[]);
         let outputs = resolve(&config, monitors);
@@ -622,7 +623,7 @@ mod tests {
         assert_eq!(zones.len(), 5);
         assert!(matches!(zones[0].key, ZoneKey::Output(_)));
 
-        let handle = plans[0].monitor.handle;
+        let handle = SourceId::of(&plans[0].monitor);
         let bars: Vec<_> = zones[1..].iter().map(|z| (z.key, z.edge)).collect();
         for edge in Edge::ALL {
             assert!(bars.contains(&(ZoneKey::Bars(handle, edge), edge)));
@@ -667,9 +668,13 @@ mod tests {
         ];
         let mut config = Config {
             auto_layout: false,
-            bars_glow: crate::config::BarsGlowConfig { enabled: true },
+            bars_glow: crate::config::BarsGlowConfig {
+                enabled: true,
+                ..Default::default()
+            },
             ..Config::default()
         };
+        config.capture.black_bars.mode = crate::config::BlackBarsMode::Auto;
         config.outputs = crate::display::layout::auto_outputs(&monitors, &[&monitors[1]], &[]);
         assert!(!config.outputs.is_empty());
         let outputs = resolve(&config, &monitors);
@@ -682,6 +687,26 @@ mod tests {
         let sources = bars_sources(&config, &monitors, &outputs);
         let handles: Vec<_> = sources.iter().map(|s| s.handle).collect();
         assert_eq!(handles, vec![monitors[1].handle, monitors[0].handle]);
+    }
+
+    #[test]
+    fn nothing_is_captured_for_bars_that_are_not_there() {
+        use crate::config::BlackBarsMode;
+        use crate::display::layout::{bars_sources, resolve};
+
+        let monitors = [monitor("M", 0, true), monitor("R", 1920, false)];
+        let (mut config, _) = auto_plans(&monitors, true);
+        let outputs = resolve(&config, &monitors);
+        assert!(!bars_sources(&config, &monitors, &outputs).is_empty());
+
+        config.capture.black_bars.mode = BlackBarsMode::Off;
+        assert!(bars_sources(&config, &monitors, &outputs).is_empty());
+
+        config.capture.black_bars.mode = BlackBarsMode::Manual;
+        config.capture.black_bars.manual = Default::default();
+        assert!(bars_sources(&config, &monitors, &outputs).is_empty());
+        config.capture.black_bars.manual.left = 10.0;
+        assert!(!bars_sources(&config, &monitors, &outputs).is_empty());
     }
 
     #[test]

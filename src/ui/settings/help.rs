@@ -33,6 +33,18 @@ pub const BARS_MIN_SIZE: &str = "Bars thinner than this, in percent of the scree
 pub const BARS_USE_AS_MANUAL: &str = "Switches to Manual with the bars found now, so you can \
     adjust them or keep them when the screen shows something else. The manual bars are the \
     same for all monitors, so the button is shown only while one monitor has bars.";
+pub const BARS_GLOW: &str = "Fills the black bars of a captured monitor with the colors of \
+    the edges of the picture, as if the picture went on. Needs Black bars to be Auto or Manual.\n\
+    The glow lies over the bars, so it covers subtitles and a player's controls there: lower \
+    the opacity, or let a bar fade out under the cursor. With Manual bars the glow is shown \
+    all the time, over the taskbar and the settings window if they are in a bar.\n\
+    The glow is never in screenshots or recordings: it would be taken for part of the \
+    picture, and the bars would not be found.";
+pub const BARS_GLOW_OPACITY: &str = "How strongly the glow covers the bars. Black parts of the \
+    picture stay transparent, as with the Black is transparent option.";
+pub const BARS_GLOW_FADE: &str = "A bar fades out while the cursor is on it, so a player's \
+    controls or subtitles in the bar can be seen. The fade time is the one of the Look \
+    section.";
 pub const BARS_MANUAL: &str = "Size of the bar on this side, in percent of the screen size.";
 pub const MAP_AUTO: &str = "Captured monitors are highlighted; click a monitor to toggle \
     capturing it. The strips show the current glow colors.";

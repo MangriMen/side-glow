@@ -15,6 +15,7 @@ use crate::config::{
 };
 use crate::display::MonitorInfo;
 use crate::display::layout::{Insets, ResolvedOutput, source_insets, source_monitors};
+use crate::glow::SourceId;
 use crate::glow::bus::ColorBus;
 use bars_preview::{SourceScheme, bars_preview};
 use eframe::egui::{self, Color32, Sense};
@@ -266,7 +267,7 @@ fn black_bars_section(
         .into_iter()
         .map(|m| {
             let size = (m.rect.width().max(0) as u32, m.rect.height().max(0) as u32);
-            let reported = bus.bars(m.handle).map(|b| (b.insets, b.frame));
+            let reported = bus.bars(SourceId::of(m)).map(|b| (b.insets, b.frame));
             SourceScheme {
                 name: m.id.display_name().to_owned(),
                 size,
@@ -342,5 +343,27 @@ fn black_bars_section(
                 .on_hover_text(help::BARS_MANUAL);
             }
         }
+    }
+
+    ui.separator();
+    let glow = &mut config.bars_glow;
+    ui.checkbox(&mut glow.enabled, "Glow on the bars")
+        .on_hover_text(help::BARS_GLOW);
+    if glow.enabled {
+        if config.capture.black_bars.mode == BlackBarsMode::Off {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "Black bars are off: there is nothing to glow on.",
+            );
+        }
+        slider(
+            ui,
+            &mut glow.opacity,
+            OPACITY_RANGE,
+            "Bars glow opacity",
+            help::BARS_GLOW_OPACITY,
+        );
+        ui.checkbox(&mut glow.fade_on_hover, "Fade a bar under the cursor")
+            .on_hover_text(help::BARS_GLOW_FADE);
     }
 }
