@@ -181,6 +181,8 @@ fn look_section(ui: &mut egui::Ui, look: &mut LookConfig) {
         "Opacity",
         help::OPACITY,
     );
+    ui.checkbox(&mut look.black_transparent, "Black is transparent")
+        .on_hover_text(help::BLACK_TRANSPARENT);
     slider(
         ui,
         &mut look.glow_spread,

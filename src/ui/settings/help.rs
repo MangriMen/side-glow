@@ -44,6 +44,10 @@ pub const SATURATION: &str = "Color intensity: 0 is grayscale, 1 is as captured,
 pub const OPACITY: &str = "Maximum opacity of Overlay glows at the edge next to the main \
     screen. Lower values keep the windows underneath visible.\n\
     Not used in Dedicated mode.";
+pub const BLACK_TRANSPARENT: &str = "Dark parts of an Overlay glow fade out instead of \
+    dimming the windows underneath, so black bars and dark scenes leave the neighbouring \
+    screen untouched.\n\
+    Overlay only: Dedicated glows always fade into black.";
 pub const GLOW_SPREAD: &str = "How quickly the glow fades away from the edge, as a \
     fraction of the neighbouring monitor's width (or height, for monitors above and \
     below). Smaller values give a tighter, more contained glow; larger values spread \

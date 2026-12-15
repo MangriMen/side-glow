@@ -305,6 +305,17 @@ mod tests {
     }
 
     #[test]
+    fn black_is_transparent_by_default_and_round_trips() {
+        let old = parse("[look]\nbrightness = 0.5\n").unwrap();
+        assert!(old.look.black_transparent);
+
+        let mut config = Config::default();
+        config.look.black_transparent = false;
+        let text = toml::to_string(&config).unwrap();
+        assert!(!parse(&text).unwrap().look.black_transparent, "{text}");
+    }
+
+    #[test]
     fn empty_file_is_default() {
         assert_eq!(parse("").unwrap(), Config::default());
     }
