@@ -455,7 +455,6 @@ mod tests {
 
     #[test]
     fn outputs_of_one_source_share_a_plan() {
-        use crate::config::Config;
         use crate::display::layout::{auto_outputs, resolve, source_monitors};
 
         let monitors = [

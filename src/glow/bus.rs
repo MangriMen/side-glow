@@ -53,7 +53,12 @@ impl ColorBus {
     }
 
     /// A late frame, one in flight or a session still being stopped can put colors of a zone
-    /// back after `retain` dropped them; the next pass removes them again.
+    /// back after `retain` dropped them; the next pass removes them again, unless the key is
+    /// still in use: the colors of `Bars` are keyed by the monitor handle, which Windows
+    /// reuses, so after a display change they can be the old monitor's until its next frame.
+    /// The bars glow (which draws them) must take that into account.
+    /// While nothing draws them, publishing `Bars` does not wake the UI; when something
+    /// does, this must change.
     pub fn publish(&self, key: ZoneKey, colors: Vec<Rgb>) {
         {
             let mut slots = self.slots.lock();
