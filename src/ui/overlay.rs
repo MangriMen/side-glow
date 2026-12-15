@@ -88,6 +88,7 @@ pub struct OverlayState {
     /// The window handle once found, and the capture exclusion last applied to it.
     hwnd: Option<isize>,
     hidden: Option<bool>,
+    no_activate: Option<bool>,
     native_for: Option<PxRect>,
     native_attempts: u32,
     /// When the first pass of the still hidden window was, and whether it was shown since.
@@ -210,7 +211,11 @@ impl OverlayState {
                 self.hidden = Some(hide);
                 apply_capture_exclusion(HWND(hwnd as *mut std::ffi::c_void), title, hide);
             }
-            if set_no_activate(HWND(hwnd as *mut std::ffi::c_void), no_activate) {
+            // The click-through toggle that goes with a change of `no_activate` is applied
+            // after this pass, and it clears the bit; one more pass puts it back.
+            let changed = self.no_activate != Some(no_activate);
+            self.no_activate = Some(no_activate);
+            if set_no_activate(HWND(hwnd as *mut std::ffi::c_void), no_activate) || changed {
                 // winit rewrites the extended style when it shows the window or changes
                 // its click-through, so the flag is checked on every pass; run one more
                 // to see that it stuck.
