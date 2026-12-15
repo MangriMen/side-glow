@@ -70,6 +70,10 @@ fn run(instance: instance::Primary) -> eframe::Result<()> {
                 width: ICON_SIZE,
                 height: ICON_SIZE,
             })
+            // eframe/wgpu take the alpha mode of every window's surface from this root one
+            // (egui-wgpu `winit.rs`), so without it the overlay windows come out opaque.
+            // The settings panel covers the whole window, so it still looks opaque.
+            .with_transparent(true)
             .with_visible(false)
             .with_active(false),
         ..Default::default()

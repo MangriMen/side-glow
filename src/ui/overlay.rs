@@ -2,10 +2,13 @@
 
 use crate::display::PxRect;
 use eframe::egui::{self, ViewportBuilder, ViewportCommand};
+use eframe::egui_wgpu;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
+    DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_DONOTROUND, DwmSetWindowAttribute,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -46,6 +49,9 @@ const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
 
 /// Placement corrections to try before giving up (e.g. if Windows refuses the size).
 const MAX_PLACEMENT_ATTEMPTS: u32 = 8;
+/// Time after which a hidden overlay is shown even if no frame was seen rendered, so a
+/// window can't stay invisible for good (see `update`).
+const SHOW_FALLBACK: std::time::Duration = std::time::Duration::from_secs(1);
 /// Passes to look for the window of a new overlay before giving up on tuning it.
 const MAX_TUNE_ATTEMPTS: u32 = 5;
 
@@ -65,6 +71,7 @@ pub fn overlay_builder(
         .with_taskbar(false)
         .with_resizable(false)
         .with_active(false)
+        .with_visible(false)
         .with_mouse_passthrough(passthrough)
         .with_position([rect.left as f32 / scale, rect.top as f32 / scale])
         .with_inner_size([rect.width() as f32 / scale, rect.height() as f32 / scale])
@@ -82,6 +89,25 @@ pub struct OverlayState {
     hidden: Option<bool>,
     native_for: Option<PxRect>,
     native_attempts: u32,
+    /// When the first pass of the still hidden window was, and whether it was shown since.
+    hidden_since: Option<std::time::Instant>,
+    shown: bool,
+    /// Set by `FrameProbe` when the window's first frame is being rendered.
+    rendered: Arc<AtomicBool>,
+}
+
+/// A paint callback that only records that the frame it belongs to is being rendered.
+struct FrameProbe(Arc<AtomicBool>);
+
+impl egui_wgpu::CallbackTrait for FrameProbe {
+    fn paint(
+        &self,
+        _info: egui::PaintCallbackInfo,
+        _render_pass: &mut egui_wgpu::wgpu::RenderPass<'static>,
+        _resources: &egui_wgpu::CallbackResources,
+    ) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 impl OverlayState {
@@ -140,6 +166,26 @@ impl OverlayState {
     /// with mixed DPI. So the actual physical rectangle is compared with the wanted one
     /// and corrected until they match.
     pub fn update(&mut self, ctx: &egui::Context, title: &str, rect: PxRect, kind: OverlayKind) {
+        // A new window starts hidden and is shown once a frame of its own was rendered: shown
+        // earlier, Windows keeps painting its initial surface opaque white over the part of
+        // the window that existed at creation, whatever the swapchain alpha says.
+        if !self.shown {
+            let since = *self
+                .hidden_since
+                .get_or_insert_with(std::time::Instant::now);
+            if self.rendered.load(Ordering::Acquire) || since.elapsed() >= SHOW_FALLBACK {
+                self.shown = true;
+                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            } else {
+                ctx.layer_painter(egui::LayerId::background()).add(
+                    egui_wgpu::Callback::new_paint_callback(
+                        ctx.content_rect(),
+                        FrameProbe(Arc::clone(&self.rendered)),
+                    ),
+                );
+            }
+            ctx.request_repaint();
+        }
         if !self.tuned && self.tune_attempts < MAX_TUNE_ATTEMPTS {
             // The window may not exist yet on the first pass, so a miss is retried a few
             // times (once per viewport pass) before giving up.
@@ -252,6 +298,18 @@ fn tune_window(title: &str, last_try: bool) -> Option<HWND> {
         )
     } {
         log::warn!("cannot disable the accent border for '{title}': {err}");
+    }
+    // winit gives an undecorated window a DWM shadow; the overlays must have none.
+    let no_frame = DWMNCRP_DISABLED;
+    if let Err(err) = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY,
+            std::ptr::addr_of!(no_frame).cast(),
+            size_of_val(&no_frame) as u32,
+        )
+    } {
+        log::warn!("cannot disable the shadow of '{title}': {err}");
     }
     Some(hwnd)
 }

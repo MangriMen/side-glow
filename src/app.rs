@@ -2,7 +2,7 @@ use crate::autostart;
 use crate::capture::{CaptureService, plan_sources};
 use crate::config::store::ConfigStore;
 use crate::config::{Config, MonitorId, OutputKey};
-use crate::display::layout::{self, ResolvedOutput};
+use crate::display::layout::{self, ResolvedOutput, preview_insets};
 use crate::display::{self, MonitorInfo};
 use crate::glow::bus::ColorBus;
 use crate::glow::glow_viewport_id;
@@ -37,7 +37,8 @@ pub struct SideGlowApp {
     bus: Arc<ColorBus>,
     capture: CaptureService,
     glows: HashMap<OutputKey, GlowWindow>,
-    previews: HashMap<OutputKey, ZonePreview>,
+    /// Keyed by the handle of the source monitor.
+    previews: HashMap<isize, ZonePreview>,
     tray: Tray,
     show_settings: bool,
     /// The settings were asked for again and should come to the front.
@@ -208,6 +209,8 @@ impl SideGlowApp {
         let plans = plan_sources(active, capture.target_fps, capture.sample_stride);
         let wake = self.capture.sync(&plans);
         self.bus.retain(|key| active.iter().any(|o| o.key == key));
+        self.bus
+            .retain_bars(|source| active.iter().any(|o| o.source.handle == source));
 
         // Overlays apply the setting in their own pass, so they need waking when it changes.
         if set_hide_from_capture(OverlayKind::Glow, self.config.hide_from_capture) {
@@ -242,11 +245,26 @@ impl SideGlowApp {
         }
         self.glows = glows;
 
+        // One preview layer per source monitor, whatever the number of its outputs.
         let mut previews = HashMap::new();
         if self.config.show_zone_preview {
+            let mut by_source: Vec<(isize, Vec<&ResolvedOutput>)> = Vec::new();
             for output in active {
-                let spec = PreviewSpec::new(output);
-                let preview = match self.previews.remove(&output.key) {
+                match by_source
+                    .iter_mut()
+                    .find(|(handle, _)| *handle == output.source.handle)
+                {
+                    Some((_, group)) => group.push(output),
+                    None => by_source.push((output.source.handle, vec![output])),
+                }
+            }
+            for (handle, group) in by_source {
+                let reported = self.bus.bars(handle).map(|b| (b.insets, b.frame));
+                let insets = preview_insets(group[0], reported);
+                let Some(spec) = PreviewSpec::new(&group, insets) else {
+                    continue;
+                };
+                let preview = match self.previews.remove(&handle) {
                     Some(mut preview) => {
                         if preview.set_spec(spec) {
                             preview.request_repaint(ctx);
@@ -256,7 +274,7 @@ impl SideGlowApp {
                     None => ZonePreview::new(spec),
                 };
                 preview.show(ctx);
-                previews.insert(output.key, preview);
+                previews.insert(handle, preview);
             }
         }
         self.previews = previews;
@@ -266,6 +284,13 @@ impl SideGlowApp {
 }
 
 impl eframe::App for SideGlowApp {
+    /// Fully transparent: the overlay windows (glow, zone frames) are drawn over the desktop,
+    /// and the settings panel covers its own window completely. The default is a 70% dark
+    /// tint that would show on every overlay.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_tray(ctx);
         if self.quitting {
