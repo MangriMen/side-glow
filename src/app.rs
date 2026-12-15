@@ -1,11 +1,11 @@
 use crate::autostart;
-use crate::capture::{CaptureService, plan_sources};
+use crate::capture::{CaptureService, add_bars_zones, plan_sources};
 use crate::config::store::ConfigStore;
 use crate::config::{Config, MonitorId, OutputKey};
 use crate::display::layout::{self, ResolvedOutput, preview_insets};
 use crate::display::{self, MonitorInfo};
 use crate::glow::bus::ColorBus;
-use crate::glow::glow_viewport_id;
+use crate::glow::{ZoneKey, glow_viewport_id};
 use crate::instance::Primary;
 use crate::ui::glow_window::{GlowSpec, GlowWindow};
 use crate::ui::hover::HoverWatcher;
@@ -213,11 +213,23 @@ impl SideGlowApp {
         let active: &[ResolvedOutput] = if self.paused { &[] } else { &self.outputs };
 
         let capture = &self.config.capture;
-        let plans = plan_sources(active, capture.target_fps, capture.sample_stride);
+        let mut plans = plan_sources(active, capture.target_fps, capture.sample_stride);
+        // Monitors captured for what is drawn on them, not only for the outputs.
+        let bars_sources = if self.paused {
+            Vec::new()
+        } else {
+            layout::bars_sources(&self.config, &self.monitors, active)
+        };
+        add_bars_zones(&mut plans, &bars_sources, capture);
         let wake = self.capture.sync(&plans);
-        self.bus.retain(|key| active.iter().any(|o| o.key == key));
-        self.bus
-            .retain_bars(|source| active.iter().any(|o| o.source.handle == source));
+        self.bus.retain(|key| match key {
+            ZoneKey::Output(key) => active.iter().any(|o| o.key == key),
+            ZoneKey::Bars(source, _) => bars_sources.iter().any(|m| m.handle == source),
+        });
+        self.bus.retain_bars(|source| {
+            active.iter().any(|o| o.source.handle == source)
+                || bars_sources.iter().any(|m| m.handle == source)
+        });
 
         // Overlays apply the setting in their own pass, so they need waking when it changes.
         if set_hide_from_capture(OverlayKind::Glow, self.config.hide_from_capture) {

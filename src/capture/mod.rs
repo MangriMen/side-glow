@@ -4,9 +4,10 @@ pub mod bars;
 mod handler;
 pub mod sampler;
 
-use crate::config::{BlackBarsConfig, Edge, OutputKey, SegmentMapping};
+use crate::config::{BlackBarsConfig, CaptureConfig, Edge, SegmentMapping};
 use crate::display::MonitorInfo;
 use crate::display::layout::{FrameRect, ResolvedOutput, capture_zone_in, project_onto_content};
+use crate::glow::ZoneKey;
 use crate::glow::bus::ColorBus;
 use handler::{CaptureFlags, ZoneCapture};
 use parking_lot::Mutex;
@@ -60,7 +61,7 @@ pub struct SourcePlan {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ZonePlan {
-    pub key: OutputKey,
+    pub key: ZoneKey,
     pub edge: Edge,
     pub depth_px: u32,
     /// Segment spans along the edge. Stretched ones are fractions of the zone; aligned ones
@@ -99,7 +100,7 @@ pub fn plan_sources(outputs: &[ResolvedOutput], target_fps: u32, stride: u32) ->
     let mut plans: Vec<SourcePlan> = Vec::new();
     for output in outputs {
         let zone = ZonePlan {
-            key: output.key,
+            key: ZoneKey::Output(output.key),
             edge: output.config.source_edge,
             depth_px: output.zone_depth_px,
             spans: output.segments.source_spans(output.segment_count),
@@ -120,6 +121,46 @@ pub fn plan_sources(outputs: &[ResolvedOutput], target_fps: u32, stride: u32) ->
         }
     }
     plans
+}
+
+/// Adds the four edges of the picture of every monitor in `sources` to its plan, for the
+/// glow on the bars. A monitor without a plan gets one (and so a capture session). The zones
+/// come after the zones of the outputs, so the sampler of a zone keeps its index when this is
+/// switched on or off.
+pub fn add_bars_zones(
+    plans: &mut Vec<SourcePlan>,
+    sources: &[MonitorInfo],
+    capture: &CaptureConfig,
+) {
+    for monitor in sources {
+        let zones = Edge::ALL.map(|edge| ZonePlan {
+            key: ZoneKey::Bars(monitor.handle, edge),
+            edge,
+            depth_px: capture.zone_depth_px,
+            spans: even_spans(capture.segments),
+            project_spans: false,
+        });
+        match plans
+            .iter_mut()
+            .find(|p| p.monitor.handle == monitor.handle)
+        {
+            Some(plan) => plan.zones.extend(zones),
+            None => plans.push(SourcePlan {
+                monitor: monitor.clone(),
+                target_fps: capture.target_fps,
+                sample_stride: capture.sample_stride,
+                bars: capture.black_bars.clone(),
+                zones: zones.into(),
+            }),
+        }
+    }
+}
+
+fn even_spans(count: u32) -> Vec<(f32, f32)> {
+    let count = count.max(1);
+    (0..count)
+        .map(|i| (i as f32 / count as f32, (i + 1) as f32 / count as f32))
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -394,6 +435,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
 
     fn monitor(name: &str, left: i32, primary: bool) -> MonitorInfo {
         use crate::config::MonitorId;
@@ -432,9 +474,7 @@ mod tests {
         let plan = &plans[0];
         assert_eq!(plan.monitor.id.name, "M");
         assert_eq!((plan.target_fps, plan.sample_stride), (30, 4));
-        let mut keys: Vec<_> = plan.zones.iter().map(|z| z.key).collect();
-        keys.sort_by_key(|k| k.0);
-        keys.dedup();
+        let keys: std::collections::HashSet<_> = plan.zones.iter().map(|z| z.key).collect();
         assert_eq!(keys.len(), 2);
         assert!(plan.zones.iter().all(|z| !z.spans.is_empty()));
 
@@ -448,7 +488,7 @@ mod tests {
 
     fn zone(edge: Edge, project_spans: bool, spans: Vec<(f32, f32)>) -> ZonePlan {
         ZonePlan {
-            key: OutputKey(1),
+            key: ZoneKey::Output(crate::config::OutputKey(1)),
             edge,
             depth_px: 100,
             spans,
@@ -546,6 +586,103 @@ mod tests {
         config.outputs[0].mapping = SegmentMapping::Stretch;
         let plans = plan_sources(&resolve(&config, &monitors), 30, 4);
         assert!(!plans[0].zones[0].project_spans);
+    }
+
+    fn auto_plans(monitors: &[MonitorInfo], bars_glow: bool) -> (Config, Vec<SourcePlan>) {
+        use crate::display::layout::{auto_outputs, bars_sources, resolve, source_monitors};
+
+        let mut config = Config::default();
+        config.bars_glow.enabled = bars_glow;
+        let sources = source_monitors(&config, monitors);
+        config.outputs = auto_outputs(monitors, &sources, &[]);
+        let outputs = resolve(&config, monitors);
+        let mut plans = plan_sources(&outputs, 30, 4);
+        add_bars_zones(
+            &mut plans,
+            &bars_sources(&config, monitors, &outputs),
+            &config.capture,
+        );
+        (config, plans)
+    }
+
+    #[test]
+    fn nothing_is_added_while_the_glow_on_bars_is_off() {
+        let monitors = [monitor("M", 0, true), monitor("R", 1920, false)];
+        let (_, plans) = auto_plans(&monitors, false);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].zones.len(), 1);
+        assert!(matches!(plans[0].zones[0].key, ZoneKey::Output(_)));
+    }
+
+    #[test]
+    fn the_four_edges_come_after_the_zones_of_the_outputs() {
+        let monitors = [monitor("M", 0, true), monitor("R", 1920, false)];
+        let (config, plans) = auto_plans(&monitors, true);
+        assert_eq!(plans.len(), 1);
+        let zones = &plans[0].zones;
+        assert_eq!(zones.len(), 5);
+        assert!(matches!(zones[0].key, ZoneKey::Output(_)));
+
+        let handle = plans[0].monitor.handle;
+        let bars: Vec<_> = zones[1..].iter().map(|z| (z.key, z.edge)).collect();
+        for edge in Edge::ALL {
+            assert!(bars.contains(&(ZoneKey::Bars(handle, edge), edge)));
+        }
+        let keys: std::collections::HashSet<_> = zones.iter().map(|z| z.key).collect();
+        assert_eq!(keys.len(), 5);
+
+        let capture = &config.capture;
+        for zone in &zones[1..] {
+            assert_eq!(zone.depth_px, capture.zone_depth_px);
+            assert_eq!(zone.spans.len(), capture.segments as usize);
+            assert!(!zone.project_spans);
+            assert_eq!(zone.spans.first().unwrap().0, 0.0);
+            assert_eq!(zone.spans.last().unwrap().1, 1.0);
+        }
+    }
+
+    #[test]
+    fn a_lone_monitor_is_captured_for_the_bars_alone() {
+        let monitors = [monitor("M", 0, true)];
+        let (_, plans) = auto_plans(&monitors, false);
+        assert!(plans.is_empty());
+
+        let (config, plans) = auto_plans(&monitors, true);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].zones.len(), 4);
+        assert_eq!(plans[0].monitor.handle, monitors[0].handle);
+        assert_eq!(plans[0].target_fps, config.capture.target_fps);
+        assert_eq!(plans[0].bars, config.capture.black_bars);
+    }
+
+    #[test]
+    fn the_bars_follow_the_sources_of_a_manual_layout() {
+        use crate::display::layout::{bars_sources, resolve};
+
+        // The outputs take B as the source, while `sources` is empty (so the primary monitor
+        // A would be taken for it); with the auto layout off the bars go to B only.
+        let monitors = [
+            monitor("A", 0, true),
+            monitor("B", 1920, false),
+            monitor("C", 3840, false),
+        ];
+        let mut config = Config {
+            auto_layout: false,
+            bars_glow: crate::config::BarsGlowConfig { enabled: true },
+            ..Config::default()
+        };
+        config.outputs = crate::display::layout::auto_outputs(&monitors, &[&monitors[1]], &[]);
+        assert!(!config.outputs.is_empty());
+        let outputs = resolve(&config, &monitors);
+        let sources = bars_sources(&config, &monitors, &outputs);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].handle, monitors[1].handle);
+
+        // With the auto layout on, the primary monitor needs a capture too.
+        config.auto_layout = true;
+        let sources = bars_sources(&config, &monitors, &outputs);
+        let handles: Vec<_> = sources.iter().map(|s| s.handle).collect();
+        assert_eq!(handles, vec![monitors[1].handle, monitors[0].handle]);
     }
 
     #[test]

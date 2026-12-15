@@ -1,5 +1,4 @@
-use super::Rgb;
-use crate::config::OutputKey;
+use super::{Rgb, ZoneKey};
 use crate::display::layout::Insets;
 use eframe::egui::{self, ViewportId};
 use parking_lot::Mutex;
@@ -16,7 +15,7 @@ const CHANGE_EPSILON: f32 = 1.0 / 2048.0;
 /// just the specific window, even when the settings UI isn't shown.
 pub struct ColorBus {
     ctx: egui::Context,
-    slots: Mutex<HashMap<OutputKey, Arc<[Rgb]>>>,
+    slots: Mutex<HashMap<ZoneKey, Arc<[Rgb]>>>,
     bars: Mutex<HashMap<isize, SourceBars>>,
 }
 
@@ -53,7 +52,9 @@ impl ColorBus {
         self.bars.lock().retain(|source, _| keep(*source));
     }
 
-    pub fn publish(&self, key: OutputKey, colors: Vec<Rgb>) {
+    /// A late frame, one in flight or a session still being stopped can put colors of a zone
+    /// back after `retain` dropped them; the next pass removes them again.
+    pub fn publish(&self, key: ZoneKey, colors: Vec<Rgb>) {
         {
             let mut slots = self.slots.lock();
             if slots
@@ -63,6 +64,10 @@ impl ColorBus {
                 return;
             }
             slots.insert(key, colors.into());
+        }
+        // Nothing draws the colors of the bars yet, and a wake-up redraws every glow window.
+        if matches!(key, ZoneKey::Bars(..)) {
+            return;
         }
         // Not `request_repaint_of(glow_viewport_id(key))` as well: for a window that doesn't
         // exist (yet, or any more) egui makes an empty viewport, and eframe then creates it
@@ -76,12 +81,13 @@ impl ColorBus {
         self.ctx.request_repaint_of(ViewportId::ROOT);
     }
 
-    pub fn latest(&self, key: OutputKey) -> Option<Arc<[Rgb]>> {
+    /// `None` until the first frame after the zone was added; a still screen sends none.
+    pub fn latest(&self, key: ZoneKey) -> Option<Arc<[Rgb]>> {
         self.slots.lock().get(&key).cloned()
     }
 
-    /// Drops colors of outputs that no longer exist.
-    pub fn retain(&self, mut keep: impl FnMut(OutputKey) -> bool) {
+    /// Drops colors of zones that no longer exist.
+    pub fn retain(&self, mut keep: impl FnMut(ZoneKey) -> bool) {
         self.slots.lock().retain(|key, _| keep(*key));
     }
 }
@@ -97,11 +103,12 @@ fn nearly_equal(a: &[Rgb], b: &[Rgb]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{Edge, OutputKey};
 
     #[test]
     fn publishes_changes_and_ignores_noise() {
         let bus = ColorBus::new(egui::Context::default());
-        let key = OutputKey(7);
+        let key = ZoneKey::Output(OutputKey(7));
         assert!(bus.latest(key).is_none());
 
         bus.publish(key, vec![[0.5, 0.5, 0.5]]);
@@ -144,10 +151,29 @@ mod tests {
     #[test]
     fn retain_drops_removed_outputs() {
         let bus = ColorBus::new(egui::Context::default());
-        bus.publish(OutputKey(1), vec![[1.0; 3]]);
-        bus.publish(OutputKey(2), vec![[1.0; 3]]);
-        bus.retain(|key| key == OutputKey(2));
-        assert!(bus.latest(OutputKey(1)).is_none());
-        assert!(bus.latest(OutputKey(2)).is_some());
+        let output = |n| ZoneKey::Output(OutputKey(n));
+        bus.publish(output(1), vec![[1.0; 3]]);
+        bus.publish(output(2), vec![[1.0; 3]]);
+        bus.retain(|key| key == output(2));
+        assert!(bus.latest(output(1)).is_none());
+        assert!(bus.latest(output(2)).is_some());
+    }
+
+    #[test]
+    fn keys_of_outputs_and_bars_never_collide() {
+        let bus = ColorBus::new(egui::Context::default());
+        let output = ZoneKey::Output(OutputKey(1));
+        let left = ZoneKey::Bars(1, Edge::Left);
+        bus.publish(output, vec![[0.1; 3]]);
+        bus.publish(left, vec![[0.2; 3]]);
+        bus.publish(ZoneKey::Bars(1, Edge::Right), vec![[0.3; 3]]);
+        assert_eq!(bus.latest(output).unwrap()[0], [0.1; 3]);
+        assert_eq!(bus.latest(left).unwrap()[0], [0.2; 3]);
+
+        // Bars of a source go with it, the output stays.
+        bus.retain(|key| !matches!(key, ZoneKey::Bars(1, _)));
+        assert!(bus.latest(left).is_none());
+        assert!(bus.latest(ZoneKey::Bars(1, Edge::Right)).is_none());
+        assert!(bus.latest(output).is_some());
     }
 }

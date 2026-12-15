@@ -4,6 +4,7 @@ use super::help;
 use crate::config::{Config, Edge, MonitorId};
 use crate::display::layout::{ResolvedOutput, source_monitors};
 use crate::display::{MonitorInfo, PxRect};
+use crate::glow::ZoneKey;
 use crate::glow::bus::ColorBus;
 use crate::glow::color::{adjust, to_color32};
 use eframe::egui::{self, Align2, FontId, Rect, Sense, StrokeKind};
@@ -78,7 +79,7 @@ pub fn monitor_map(
     }
 
     for output in outputs {
-        let Some(colors) = bus.latest(output.key) else {
+        let Some(colors) = bus.latest(ZoneKey::Output(output.key)) else {
             continue;
         };
         let target = to_screen(&output.target.rect);

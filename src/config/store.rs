@@ -409,6 +409,17 @@ mod tests {
     }
 
     #[test]
+    fn the_glow_on_bars_is_off_by_default_and_round_trips() {
+        let old = parse("version = 3\n[look]\nbrightness = 0.5\n").unwrap();
+        assert!(!old.bars_glow.enabled);
+
+        let mut config = Config::default();
+        config.bars_glow.enabled = true;
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert_eq!(parse(&text).unwrap(), config, "{text}");
+    }
+
+    #[test]
     fn fade_time_is_clamped() {
         for (text, expected) in [
             ("fade_ms = -5.0", 0.0),
