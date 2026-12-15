@@ -12,8 +12,9 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetWindowRect, GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOZORDER,
-    SetWindowDisplayAffinity, SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    FindWindowExW, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_NOACTIVATE,
 };
 use windows::core::HSTRING;
 
@@ -87,6 +88,7 @@ pub struct OverlayState {
     /// The window handle once found, and the capture exclusion last applied to it.
     hwnd: Option<isize>,
     hidden: Option<bool>,
+    no_activate: Option<bool>,
     native_for: Option<PxRect>,
     native_attempts: u32,
     /// When the first pass of the still hidden window was, and whether it was shown since.
@@ -165,7 +167,16 @@ impl OverlayState {
     /// egui positions are in points of the window's current monitor, which is ambiguous
     /// with mixed DPI. So the actual physical rectangle is compared with the wanted one
     /// and corrected until they match.
-    pub fn update(&mut self, ctx: &egui::Context, title: &str, rect: PxRect, kind: OverlayKind) {
+    ///
+    /// `no_activate`: a click on the window must not take the focus from the window below.
+    pub fn update(
+        &mut self,
+        ctx: &egui::Context,
+        title: &str,
+        rect: PxRect,
+        kind: OverlayKind,
+        no_activate: bool,
+    ) {
         // A new window starts hidden and is shown once a frame of its own was rendered: shown
         // earlier, Windows keeps painting its initial surface opaque white over the part of
         // the window that existed at creation, whatever the swapchain alpha says.
@@ -199,6 +210,16 @@ impl OverlayState {
             if self.hidden != Some(hide) {
                 self.hidden = Some(hide);
                 apply_capture_exclusion(HWND(hwnd as *mut std::ffi::c_void), title, hide);
+            }
+            // The click-through toggle that goes with a change of `no_activate` is applied
+            // after this pass, and it clears the bit; one more pass puts it back.
+            let changed = self.no_activate != Some(no_activate);
+            self.no_activate = Some(no_activate);
+            if set_no_activate(HWND(hwnd as *mut std::ffi::c_void), no_activate) || changed {
+                // winit rewrites the extended style when it shows the window or changes
+                // its click-through, so the flag is checked on every pass; run one more
+                // to see that it stuck.
+                ctx.request_repaint();
             }
             if self.place_natively(HWND(hwnd as *mut std::ffi::c_void), title, rect) {
                 ctx.request_repaint();
@@ -263,6 +284,21 @@ fn apply_capture_exclusion(hwnd: HWND, title: &str, hide: bool) {
     if let Err(err) = unsafe { SetWindowDisplayAffinity(hwnd, affinity) } {
         log::warn!("cannot change the capture exclusion of '{title}': {err}");
     }
+}
+
+/// Makes `WS_EX_NOACTIVATE` match `wanted`; returns whether the style had to be changed.
+///
+/// winit rebuilds the whole extended style whenever it changes a window flag (showing the
+/// window, toggling click-through) and so drops this bit; checking it per pass puts it back.
+fn set_no_activate(hwnd: HWND, wanted: bool) -> bool {
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+    let flag = WS_EX_NOACTIVATE.0 as isize;
+    if (style & flag != 0) == wanted {
+        return false;
+    }
+    let new_style = if wanted { style | flag } else { style & !flag };
+    unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_style) };
+    true
 }
 
 /// One-time Win32 touch-up for a freshly created overlay window: turns off Windows 11's

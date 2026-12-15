@@ -31,11 +31,11 @@ Get-Content .\SideGlow.exe.sha256
 - Several colors per edge (zones), with stretched or physically aligned mapping.
 - Physically based glow: brightness falls off like light from a real LED strip, so bright
   zones reach further than dim ones.
-- Per-output mode: **Overlay** (transparent, click-through, on top of your windows) or
-  **Dedicated** (the monitor is only used as a light and fades into black).
+- Backing, global with a per-output override: **Transparent** (click-through, on top of your
+  windows) or **Black** (the monitor is only used as a light and fades into black).
 - Black bars: the capture zones can stay inside the picture of a letterboxed or pillarboxed
   video, with the bars found automatically or set by hand.
-- Black is transparent: Overlay glows fade out where the captured color is black, so dark
+- Black is transparent: Transparent glows fade out where the captured color is black, so dark
   scenes and bars don't dim what is on the neighbouring monitor.
 - Global zone, depth and opacity settings, with per-output overrides.
 - Frame-rate independent smoothing, linear-light color averaging, dithered gradients.

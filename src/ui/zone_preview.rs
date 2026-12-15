@@ -94,9 +94,13 @@ impl ZonePreview {
         let state = self.state.clone();
         let builder = overlay_builder(&spec.title, spec.rect, spec.scale, true);
         ctx.show_viewport_immediate(spec.viewport_id(), builder, move |ui, _| {
-            state
-                .lock()
-                .update(ui.ctx(), &spec.title, spec.rect, OverlayKind::ZonePreview);
+            state.lock().update(
+                ui.ctx(),
+                &spec.title,
+                spec.rect,
+                OverlayKind::ZonePreview,
+                false,
+            );
             paint(ui, &spec);
         });
     }

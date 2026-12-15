@@ -58,7 +58,7 @@ impl GlowSpec {
             scale: output.target.scale,
             anchor: config.source_edge.opposite(),
             segments: output.segments,
-            mode: config.mode,
+            mode: config.effective_mode(look),
             opacity: config.opacity.unwrap_or(look.opacity),
             black_transparent: look.black_transparent,
             spread: config.glow_spread.unwrap_or(look.glow_spread),
@@ -123,9 +123,14 @@ impl GlowWindow {
 
 fn render(ui: &mut egui::Ui, spec: &GlowSpec, state: &mut GlowState, bus: &ColorBus) {
     let ctx = ui.ctx().clone();
-    state
-        .overlay
-        .update(&ctx, &spec.title, spec.rect, OverlayKind::Glow);
+    // A black backing takes the clicks, so it must not take the focus with them.
+    state.overlay.update(
+        &ctx,
+        &spec.title,
+        spec.rect,
+        OverlayKind::Glow,
+        spec.mode == GlowMode::Dedicated,
+    );
 
     let animating = match bus.latest(spec.key) {
         Some(colors) => {
