@@ -157,10 +157,11 @@ impl eframe::App for Pattern {
         ) {
             draw_marker(ui.painter(), rect, time);
         }
-        if self.mode == Mode::BarsDemo {
-            draw_caption(ui.painter(), rect);
+        let info = draw_info(ui.painter(), screen, self.mode, elapsed, pinned);
+        // Without bars (the full-screen stage) there is nothing for the caption to say.
+        if self.mode == Mode::BarsDemo && rect != screen {
+            draw_caption(ui.painter(), info);
         }
-        draw_info(ui.painter(), screen, self.mode, elapsed, pinned);
 
         match self.mode {
             Mode::Static => {}
@@ -255,8 +256,8 @@ fn rainbow_color(point: egui::Pos2, picture: Rect) -> Color32 {
     Hsva::new(hue.clamp(0.0, 1.0), 0.9, 0.9, 1.0).into()
 }
 
-/// What `bars-demo` shows, large, in the middle of the picture above the info panel.
-fn draw_caption(painter: &egui::Painter, picture: Rect) {
+/// What `bars-demo` shows, large, right above the info panel (`info`).
+fn draw_caption(painter: &egui::Painter, info: Rect) {
     let lines = [
         ("Off: edges facing the bars are black", Color32::WHITE),
         (
@@ -272,17 +273,17 @@ fn draw_caption(painter: &egui::Painter, picture: Rect) {
         .collect();
     let width = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
     let height: f32 = galleys.iter().map(|g| g.size().y).sum();
-    // Above the info panel, which is centered on the screen and about 220 px high.
-    let top = picture.center().y - 140.0 - height;
+    let padding = 16.0;
+    let top = info.top() - 12.0 - padding - height;
     let panel = Rect::from_min_size(
-        egui::pos2(picture.center().x - width / 2.0, top),
+        egui::pos2(info.center().x - width / 2.0, top),
         egui::vec2(width, height),
     )
-    .expand(16.0);
+    .expand(padding);
     painter.rect_filled(panel, 10.0, Color32::from_black_alpha(215));
     let mut y = top;
     for galley in galleys {
-        let x = picture.center().x - galley.size().x / 2.0;
+        let x = info.center().x - galley.size().x / 2.0;
         let h = galley.size().y;
         painter.galley(egui::pos2(x, y), galley, Color32::WHITE);
         y += h;
@@ -380,13 +381,14 @@ fn mode_name(mode: Mode) -> &'static str {
 }
 
 /// A panel in the middle of the screen: the mode and stage, the time left, how to exit.
+/// Returns the panel's rectangle.
 fn draw_info(
     painter: &egui::Painter,
     screen: Rect,
     mode: Mode,
     elapsed: f32,
     pinned: Option<usize>,
-) {
+) -> Rect {
     let stage = stage(mode, elapsed, pinned);
     let when = match (stage.left, stage.next) {
         (Some(left), Some(next)) => format!("{left:.1} s left in this stage, then {next}"),
@@ -438,6 +440,7 @@ fn draw_info(
         painter.galley(egui::pos2(x, y), galley, Color32::WHITE);
         y += h + gap;
     }
+    panel
 }
 
 /// Turns off Windows 11's rounded corners and accent border for the window, so the pattern
