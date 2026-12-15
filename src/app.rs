@@ -273,6 +273,13 @@ impl SideGlowApp {
 }
 
 impl eframe::App for SideGlowApp {
+    /// Fully transparent: the overlay windows (glow, zone frames) are drawn over the desktop,
+    /// and the settings panel covers its own window completely. The default is a 70% dark
+    /// tint that would show on every overlay.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_tray(ctx);
         if self.quitting {
