@@ -6,6 +6,7 @@ pub mod store;
 
 pub use bars::{
     BARS_MANUAL_RANGE, BARS_MIN_SIZE_RANGE, BARS_THRESHOLD_RANGE, BlackBarsConfig, BlackBarsMode,
+    CUTOUT_RANGE, Cutout,
 };
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
@@ -60,6 +61,10 @@ pub struct BarsGlowConfig {
     /// A bar's glow fades out while the cursor is on that bar (the controls of a player are
     /// under it).
     pub fade_on_hover: bool,
+    /// Keep `cutout` free of the glow (the subtitles of a player are there).
+    pub cutout_enabled: bool,
+    /// Remembered while `cutout_enabled` is off.
+    pub cutout: Cutout,
 }
 
 // By hand: a derived default would make the opacity 0 for a file that has `enabled` only.
@@ -69,6 +74,8 @@ impl Default for BarsGlowConfig {
             enabled: false,
             opacity: 1.0,
             fade_on_hover: true,
+            cutout_enabled: false,
+            cutout: Cutout::default(),
         }
     }
 }
@@ -76,6 +83,7 @@ impl Default for BarsGlowConfig {
 impl BarsGlowConfig {
     fn sanitize(&mut self) {
         self.opacity = clamp_to(self.opacity, &OPACITY_RANGE, 1.0);
+        self.cutout = self.cutout.normalized();
     }
 }
 

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- "Keep an area free (subtitles)" for the glow on the bars (off by default): a rectangle, the same
+  on every monitor and set in percent of the monitor, where the glow is not drawn, so the
+  subtitles of a player stay readable. Draw it on the scheme of the bars, drag it or its sides to
+  move or resize it, or use the sliders.
 - Groundwork for the glow on the black bars of a monitor: with `bars_glow.enabled = true` in the
   config (no setting in the window yet, nothing is drawn yet) the four edges of the picture of
   every captured monitor are sampled, also on a monitor that has no outputs.

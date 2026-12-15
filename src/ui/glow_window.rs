@@ -225,6 +225,7 @@ fn render(
             anchor: spec.anchor,
             along: spec.segments.target,
             spread: Some(spec.spread),
+            hole: None,
         };
         let look = MeshLook {
             backing: spec.mode,

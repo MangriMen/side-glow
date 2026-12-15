@@ -9,8 +9,8 @@ mod widgets;
 use crate::capture::SessionStatus;
 use crate::config::{
     BARS_MANUAL_RANGE, BARS_MIN_SIZE_RANGE, BARS_THRESHOLD_RANGE, BRIGHTNESS_RANGE, BlackBarsMode,
-    CaptureConfig, Config, FADE_MS_RANGE, FPS_RANGE, GLOW_SPREAD_RANGE, GlowMode, LookConfig,
-    OPACITY_RANGE, SATURATION_RANGE, SEGMENTS_RANGE, SMOOTHING_RANGE, STRIDE_RANGE,
+    CUTOUT_RANGE, CaptureConfig, Config, FADE_MS_RANGE, FPS_RANGE, GLOW_SPREAD_RANGE, GlowMode,
+    LookConfig, OPACITY_RANGE, SATURATION_RANGE, SEGMENTS_RANGE, SMOOTHING_RANGE, STRIDE_RANGE,
     ZONE_DEPTH_RANGE,
 };
 use crate::display::MonitorInfo;
@@ -287,7 +287,9 @@ fn black_bars_section(
         BlackBarsMode::label,
     );
     if bars.mode != BlackBarsMode::Off {
-        bars_preview(ui, bars, &schemes);
+        let glow = &mut config.bars_glow;
+        let cutout = (glow.enabled && glow.cutout_enabled).then_some(&mut glow.cutout);
+        bars_preview(ui, bars, &schemes, cutout);
     }
     match bars.mode {
         BlackBarsMode::Off => {}
@@ -365,5 +367,26 @@ fn black_bars_section(
         );
         ui.checkbox(&mut glow.fade_on_hover, "Fade a bar under the cursor")
             .on_hover_text(help::BARS_GLOW_FADE);
+        ui.checkbox(&mut glow.cutout_enabled, "Keep an area free (subtitles)")
+            .on_hover_text(help::BARS_GLOW_CUTOUT);
+        if glow.cutout_enabled {
+            let cutout = &mut glow.cutout;
+            for (value, label) in [
+                (&mut cutout.x0, "Left"),
+                (&mut cutout.y0, "Top"),
+                (&mut cutout.x1, "Right"),
+                (&mut cutout.y1, "Bottom"),
+            ] {
+                ui.add(
+                    egui::Slider::new(value, CUTOUT_RANGE)
+                        .text(label)
+                        .suffix(" %"),
+                )
+                .on_hover_text(help::BARS_GLOW_CUTOUT);
+            }
+            ui.weak(
+                "Drag on the scheme above to draw the area; drag it or its sides to change it.",
+            );
+        }
     }
 }

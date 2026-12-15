@@ -85,7 +85,8 @@ cargo test
 
 `examples/test_pattern.rs` opens a full-screen static, slow or fast (video-like) pattern on
 the primary monitor (also `letterbox`, `pillarbox` and `bars-cycle` for the black bars), and `scripts/bench.ps1` measures the CPU and GPU load of several
-SideGlow builds against it. Leave the PC idle while it runs.
+SideGlow builds against it. Leave the PC idle while it runs. A dialog asks for a confirmation
+before the first run (`-NoConfirm` skips it).
 
 ```sh
 cargo build --release --examples

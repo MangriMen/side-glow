@@ -39,7 +39,9 @@ param(
     [int] $Rounds = 1,
     # A fixed config for every run, so the results don't depend on (or change) your own
     # settings. Needs a build that understands --config; older builds use your config.
-    [string] $Config = (Join-Path $env:TEMP 'sideglow-bench.toml')
+    [string] $Config = (Join-Path $env:TEMP 'sideglow-bench.toml'),
+    # Skip the confirmation dialog (it is there so that a run never starts by surprise).
+    [switch] $NoConfirm
 )
 
 $ErrorActionPreference = 'Stop'
@@ -114,6 +116,16 @@ foreach ($s in $selected.Values) {
 $runs = $selected.Count * $Builds.Count * $Rounds
 $perRun = $Warmup + $Seconds + 4
 Write-Host ("{0} runs x ~{1} s = about {2:N1} min: {3}" -f $runs, $perRun, ($runs * $perRun / 60), ($selected.Keys -join ', '))
+
+if (-not $NoConfirm) {
+    Add-Type -AssemblyName System.Windows.Forms
+    # An owner that is always on top, so the box is not hidden behind the test windows.
+    $owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }
+    $text = "The benchmark takes about {0:N1} min and fills the screen with a test pattern.`nDon't use the computer until it is done.`n`nStart it now?" -f ($runs * $perRun / 60)
+    $answer = [System.Windows.Forms.MessageBox]::Show($owner, $text, 'SideGlow benchmark', 'YesNo', 'Question')
+    $owner.Dispose()
+    if ($answer -ne 'Yes') { Write-Host 'Cancelled.'; return }
+}
 
 $results = foreach ($round in 1..$Rounds) {
     foreach ($mode in $selected.Keys) {
