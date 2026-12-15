@@ -60,8 +60,7 @@ fn main() -> eframe::Result<()> {
             .with_position([0.0, 0.0])
             .with_inner_size([800.0, 600.0])
             .with_decorations(false)
-            .with_taskbar(false)
-            .with_always_on_top(),
+            .with_taskbar(false),
         ..Default::default()
     };
     eframe::run_native(
