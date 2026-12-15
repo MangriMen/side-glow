@@ -8,6 +8,7 @@ use crate::glow::bus::ColorBus;
 use crate::glow::glow_viewport_id;
 use crate::instance::Primary;
 use crate::ui::glow_window::{GlowSpec, GlowWindow};
+use crate::ui::hover::HoverWatcher;
 use crate::ui::overlay::{OverlayKind, set_hide_from_capture};
 use crate::ui::settings::{self, SettingsAction, SettingsView};
 use crate::ui::tray::{Tray, TrayCommand};
@@ -37,6 +38,8 @@ pub struct SideGlowApp {
     bus: Arc<ColorBus>,
     capture: CaptureService,
     glows: HashMap<OutputKey, GlowWindow>,
+    /// Where the cursor is, for the glows that fade under it.
+    hover: HoverWatcher,
     /// Keyed by the handle of the source monitor.
     previews: HashMap<isize, ZonePreview>,
     tray: Tray,
@@ -88,6 +91,10 @@ impl SideGlowApp {
             capture: CaptureService::new(bus.clone()),
             bus,
             glows: HashMap::new(),
+            hover: HoverWatcher::new({
+                let ctx = ctx.clone();
+                move || ctx.request_repaint_of(ViewportId::ROOT)
+            }),
             previews: HashMap::new(),
             tray,
             show_settings: false,
@@ -229,19 +236,31 @@ impl SideGlowApp {
 
         // Windows that are not shown in this pass are closed by egui.
         let mut glows = HashMap::with_capacity(active.len());
-        for output in active {
-            let spec = GlowSpec::new(output, &self.config.look, self.config.capture.target_fps);
-            let window = match self.glows.remove(&output.key) {
+        let specs: Vec<GlowSpec> = active
+            .iter()
+            .map(|o| GlowSpec::new(o, &self.config.look, self.config.capture.target_fps))
+            .collect();
+        // Before the windows are shown, so a new one starts in the right state.
+        let watched: Vec<_> = specs
+            .iter()
+            .filter(|s| s.fade_on_hover)
+            .map(|s| (s.key.0, s.rect))
+            .collect();
+        self.hover.set_targets(&watched);
+        let reader = self.hover.reader();
+        for spec in specs {
+            let key = spec.key;
+            let window = match self.glows.remove(&key) {
                 Some(mut window) => {
                     if window.set_spec(spec) {
-                        ctx.request_repaint_of(glow_viewport_id(output.key));
+                        ctx.request_repaint_of(glow_viewport_id(key));
                     }
                     window
                 }
                 None => GlowWindow::new(spec),
             };
-            window.show(ctx, &self.bus);
-            glows.insert(output.key, window);
+            window.show(ctx, &self.bus, &reader);
+            glows.insert(key, window);
         }
         self.glows = glows;
 

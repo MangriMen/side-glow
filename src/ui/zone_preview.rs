@@ -100,6 +100,7 @@ impl ZonePreview {
                 spec.rect,
                 OverlayKind::ZonePreview,
                 false,
+                true,
             );
             paint(ui, &spec);
         });

@@ -70,11 +70,18 @@ pub const MODE: &str = "What the glow of this output is drawn on. \"Use global\"
     the Backing setting of the Look section.\n\
     Transparent: a layer on top of whatever that monitor shows; clicks pass through it.\n\
     Black: the monitor is used only as a light; the glow fades into black, and the window \
-    takes the clicks without taking the focus.";
+    takes the clicks without taking the focus (unless it fades away on hover).";
 pub const BACKING: &str = "What the glow is drawn on, for all outputs that don't override it.\n\
     Transparent: a layer on top of whatever the monitor shows; clicks pass through it.\n\
     Black: the monitor is used only as a light; the glow fades into black, and the window \
-    takes the clicks without taking the focus.";
+    takes the clicks without taking the focus (unless it fades away on hover).";
+pub const FADE_ON_HOVER: &str = "The glow of a monitor fades out completely while the \
+    cursor is on that monitor, so what is underneath can be used, and comes back when the \
+    cursor leaves. Works with both backings; a Black backing stops taking clicks then.\n\
+    A cursor left on a side monitor keeps its glow off.";
+pub const FADE_MS: &str = "How long the fade takes, in either direction.";
+pub const FADE_OUTPUT: &str = "Fade this output's glow out while the cursor is on its \
+    monitor. \"Use global\" follows the Fade on hover setting of the Look section.";
 pub const MAPPING: &str = "Stretch: the whole edge of the captured screen is spread over \
     the whole side of this monitor.\n\
     Aligned: only the parts of the edges that physically face each other are used \

@@ -89,6 +89,7 @@ pub struct OverlayState {
     hwnd: Option<isize>,
     hidden: Option<bool>,
     no_activate: Option<bool>,
+    passthrough: Option<bool>,
     native_for: Option<PxRect>,
     native_attempts: u32,
     /// When the first pass of the still hidden window was, and whether it was shown since.
@@ -169,6 +170,8 @@ impl OverlayState {
     /// and corrected until they match.
     ///
     /// `no_activate`: a click on the window must not take the focus from the window below.
+    /// `passthrough`: whether the window is click-through, as in `overlay_builder`; it is
+    /// only needed here to know when to look at the `no_activate` bit again.
     pub fn update(
         &mut self,
         ctx: &egui::Context,
@@ -176,6 +179,7 @@ impl OverlayState {
         rect: PxRect,
         kind: OverlayKind,
         no_activate: bool,
+        passthrough: bool,
     ) {
         // A new window starts hidden and is shown once a frame of its own was rendered: shown
         // earlier, Windows keeps painting its initial surface opaque white over the part of
@@ -211,10 +215,12 @@ impl OverlayState {
                 self.hidden = Some(hide);
                 apply_capture_exclusion(HWND(hwnd as *mut std::ffi::c_void), title, hide);
             }
-            // The click-through toggle that goes with a change of `no_activate` is applied
-            // after this pass, and it clears the bit; one more pass puts it back.
-            let changed = self.no_activate != Some(no_activate);
+            // A click-through toggle is applied after this pass, and it clears the bit; one
+            // more pass puts it back.
+            let changed =
+                self.no_activate != Some(no_activate) || self.passthrough != Some(passthrough);
             self.no_activate = Some(no_activate);
+            self.passthrough = Some(passthrough);
             if set_no_activate(HWND(hwnd as *mut std::ffi::c_void), no_activate) || changed {
                 // winit rewrites the extended style when it shows the window or changes
                 // its click-through, so the flag is checked on every pass; run one more
