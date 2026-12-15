@@ -8,7 +8,7 @@ use crate::glow::bus::ColorBus;
 use crate::glow::glow_viewport_id;
 use crate::instance::Primary;
 use crate::ui::glow_window::{GlowSpec, GlowWindow};
-use crate::ui::overlay::set_hide_from_capture;
+use crate::ui::overlay::{OverlayKind, set_hide_from_capture};
 use crate::ui::settings::{self, SettingsAction, SettingsView};
 use crate::ui::tray::{Tray, TrayCommand};
 use crate::ui::zone_preview::{PreviewSpec, ZonePreview};
@@ -210,10 +210,15 @@ impl SideGlowApp {
         self.bus.retain(|key| active.iter().any(|o| o.key == key));
 
         // Overlays apply the setting in their own pass, so they need waking when it changes.
-        if set_hide_from_capture(self.config.hide_from_capture) {
+        if set_hide_from_capture(OverlayKind::Glow, self.config.hide_from_capture) {
             for &key in self.glows.keys() {
                 ctx.request_repaint_of(glow_viewport_id(key));
             }
+        }
+        if set_hide_from_capture(
+            OverlayKind::ZonePreview,
+            self.config.hide_preview_from_capture,
+        ) {
             for preview in self.previews.values() {
                 preview.request_repaint(ctx);
             }

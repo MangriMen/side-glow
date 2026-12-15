@@ -35,8 +35,11 @@ pub struct Config {
     /// Monitors that are captured by the auto layout. Empty means the primary monitor.
     pub sources: Vec<MonitorId>,
     pub show_zone_preview: bool,
-    /// Keep the glow and the zone frames out of screenshots, recordings and our own capture.
+    /// Keep the glow out of screenshots, recordings and our own capture.
     pub hide_from_capture: bool,
+    /// The same for the zone frames; separate so they can be shown in a screenshot (or hidden
+    /// from our own capture, where they would be mistaken for content) without the glow.
+    pub hide_preview_from_capture: bool,
     pub outputs: Vec<OutputConfig>,
 }
 
@@ -50,6 +53,7 @@ impl Default for Config {
             sources: Vec::new(),
             show_zone_preview: false,
             hide_from_capture: true,
+            hide_preview_from_capture: true,
             outputs: Vec::new(),
         }
     }

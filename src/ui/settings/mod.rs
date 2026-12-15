@@ -63,6 +63,11 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
                     "Hide glow from screenshots",
                 )
                 .on_hover_text(help::HIDE_FROM_CAPTURE);
+                ui.checkbox(
+                    &mut view.config.hide_preview_from_capture,
+                    "Hide capture zones from screenshots",
+                )
+                .on_hover_text(help::HIDE_PREVIEW_FROM_CAPTURE);
             });
 
         egui::CollapsingHeader::new("Look")

@@ -4,9 +4,12 @@ pub const AUTO_LAYOUT: &str = "Create a glow on every monitor that touches a cap
     monitor, and keep it up to date when monitors are connected or moved.\n\
     Turn off to add and edit outputs by hand.";
 pub const ZONE_PREVIEW: &str = "Draw red frames around the areas of the screen that are sampled.";
-pub const HIDE_FROM_CAPTURE: &str = "Keeps the glow and the red frames out of screenshots and \
-    screen recordings. Leave it on while a glowing monitor is also captured: otherwise the \
-    glow is sampled and feeds back into itself.";
+pub const HIDE_FROM_CAPTURE: &str = "Keeps the glow out of screenshots and screen recordings. \
+    Leave it on while a glowing monitor is also captured: otherwise the glow is sampled and \
+    feeds back into itself.";
+pub const HIDE_PREVIEW_FROM_CAPTURE: &str = "Keeps the red capture-zone frames out of \
+    screenshots and screen recordings, and out of SideGlow's own capture, where they would \
+    be mistaken for part of the picture. Turn it off to show the frames in a screenshot.";
 pub const MAP_AUTO: &str = "Captured monitors are highlighted; click a monitor to toggle \
     capturing it. The strips show the current glow colors.";
 pub const MAP_MANUAL: &str = "The strips show the current glow colors. Choose captured \

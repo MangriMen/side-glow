@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - "Forget" button for the outputs of monitors that are no longer connected, also with the automatic layout.
 - "Hide glow from screenshots" setting (on by default); turn it off to capture the glow.
+- "Hide capture zones from screenshots" setting (on by default), separate from the one for the glow.
 - Only one SideGlow runs at a time; starting it again opens the settings of the running one.
 - "Start with Windows" in the settings.
 - Tray items "Open config folder" and "Open log", and a tooltip that shows the pause.
