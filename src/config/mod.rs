@@ -10,7 +10,7 @@ pub use bars::{
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 
-pub const CONFIG_VERSION: u32 = 2;
+pub const CONFIG_VERSION: u32 = 3;
 
 pub const FPS_RANGE: std::ops::RangeInclusive<u32> = 1..=144;
 pub const STRIDE_RANGE: std::ops::RangeInclusive<u32> = 1..=64;
@@ -100,6 +100,16 @@ impl Config {
                 output.opacity = None;
             }
         }
+        if self.version < 3 {
+            // Version 3 has a global backing; a mode on an output is an override. Every
+            // output of an older file had one, and Overlay is the global default, so those
+            // are not overrides.
+            for output in &mut self.outputs {
+                if output.mode == Some(GlowMode::Overlay) {
+                    output.mode = None;
+                }
+            }
+        }
     }
 }
 
@@ -157,6 +167,8 @@ pub struct LookConfig {
     pub opacity: f32,
     /// Overlay glows are transparent where the captured color is black.
     pub black_transparent: bool,
+    /// What the glow is drawn on, unless an output overrides it.
+    pub backing: GlowMode,
 }
 
 impl Default for LookConfig {
@@ -168,6 +180,7 @@ impl Default for LookConfig {
             glow_spread: 0.08,
             opacity: 1.0,
             black_transparent: true,
+            backing: GlowMode::Overlay,
         }
     }
 }
@@ -220,9 +233,13 @@ impl Edge {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GlowMode {
-    /// Transparent click-through overlay on top of whatever the monitor shows.
+    /// Transparent backing: a click-through layer on top of whatever the monitor shows.
+    /// Named "Transparent" in the UI; the file keeps the old name so older builds read it.
+    #[serde(alias = "Transparent")]
     Overlay,
-    /// The monitor is used only as a light: the glow fades into black.
+    /// Black backing: the monitor is used only as a light and the glow fades into black.
+    /// Named "Black" in the UI.
+    #[serde(alias = "Black")]
     Dedicated,
 }
 
@@ -231,8 +248,8 @@ impl GlowMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Overlay => "Overlay",
-            Self::Dedicated => "Dedicated",
+            Self::Overlay => "Transparent",
+            Self::Dedicated => "Black",
         }
     }
 }
@@ -296,8 +313,9 @@ pub struct OutputConfig {
     /// Edge of the source monitor that is sampled.
     pub source_edge: Edge,
     pub mapping: SegmentMapping,
-    pub mode: GlowMode,
     // Per-output overrides of the global settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<GlowMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub segments: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -327,7 +345,9 @@ impl Default for OutputConfig {
             target: MonitorId::default(),
             source_edge: Edge::Left,
             mapping: SegmentMapping::Stretch,
-            mode: GlowMode::Overlay,
+            // Must stay `None`: a missing key is read as this, and `Some` would pin the
+            // output to one backing after the first save.
+            mode: None,
             segments: None,
             zone_depth_px: None,
             opacity: None,
@@ -347,6 +367,11 @@ impl OutputConfig {
         self.target.device_name.hash(&mut hasher);
         self.source_edge.hash(&mut hasher);
         OutputKey(hasher.finish())
+    }
+
+    /// The backing this output uses: its override or the global one.
+    pub fn effective_mode(&self, look: &LookConfig) -> GlowMode {
+        self.mode.unwrap_or(look.backing)
     }
 
     /// Whether `other` describes the same source/target/edge link.

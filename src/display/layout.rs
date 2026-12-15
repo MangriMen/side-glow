@@ -4,8 +4,8 @@
 use super::{MonitorInfo, PxRect};
 use crate::config::bars::ManualBars;
 use crate::config::{
-    BARS_MANUAL_RANGE, BlackBarsConfig, BlackBarsMode, Config, Edge, OutputConfig, OutputKey,
-    SegmentMapping,
+    BARS_MANUAL_RANGE, BlackBarsConfig, BlackBarsMode, Config, Edge, GlowMode, OutputConfig,
+    OutputKey, SegmentMapping,
 };
 use std::collections::HashSet;
 
@@ -66,10 +66,14 @@ pub fn auto_outputs(
             let Some(edge) = adjacent_edge(&source.rect, &target.rect) else {
                 continue;
             };
+            // The first outputs follow the global backing. A link that shows up later (a TV
+            // or projector plugged in) starts transparent, so it can't suddenly cover a
+            // monitor with a black window that swallows clicks.
             let fresh = OutputConfig {
                 source: source.id.clone(),
                 target: target.id.clone(),
                 source_edge: edge,
+                mode: (!existing.is_empty()).then_some(GlowMode::Overlay),
                 ..Default::default()
             };
             let output = match existing.iter().find(|o| o.same_link(&fresh)) {
@@ -545,6 +549,7 @@ mod tests {
         let sources = source_monitors(&Config::default(), &monitors);
         let mut tuned = auto_outputs(&monitors, &sources, &[]);
         tuned[0].segments = Some(3);
+        tuned[0].mode = Some(GlowMode::Dedicated);
         let unplugged = OutputConfig {
             source: monitors[0].id.clone(),
             target: MonitorId {
@@ -558,7 +563,29 @@ mod tests {
         let outputs = auto_outputs(&monitors, &sources, &tuned);
         assert_eq!(outputs.len(), 2);
         assert_eq!(outputs[0].segments, Some(3));
+        assert_eq!(outputs[0].mode, Some(GlowMode::Dedicated));
         assert_eq!(outputs[1], unplugged);
+    }
+
+    #[test]
+    fn a_link_added_later_starts_transparent() {
+        let monitors = [
+            monitor("C", PxRect::new(0, 0, 1920, 1080), true),
+            monitor("R", PxRect::new(1920, 0, 1920, 1080), false),
+            monitor("L", PxRect::new(-1920, 0, 1920, 1080), false),
+        ];
+        let sources = source_monitors(&Config::default(), &monitors);
+        // The first outputs follow the global backing.
+        let first = auto_outputs(&monitors, &sources, &[]);
+        assert_eq!(first.len(), 2);
+        assert!(first.iter().all(|o| o.mode.is_none()));
+
+        // A monitor that appears later gets an explicit Transparent.
+        let kept = vec![first[0].clone()];
+        let outputs = auto_outputs(&monitors, &sources, &kept);
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs[0].mode, None);
+        assert_eq!(outputs[1].mode, Some(GlowMode::Overlay));
     }
 
     #[test]

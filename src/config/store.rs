@@ -283,10 +283,16 @@ mod tests {
                 name: "Main".into(),
             },
             source_edge: Edge::Top,
-            mode: GlowMode::Dedicated,
+            mode: Some(GlowMode::Dedicated),
             glow_spread: Some(0.3),
             ..Default::default()
         });
+        config.outputs.push(OutputConfig {
+            source_edge: Edge::Bottom,
+            mode: Some(GlowMode::Overlay),
+            ..Default::default()
+        });
+        config.look.backing = GlowMode::Dedicated;
         let text = toml::to_string_pretty(&config).unwrap();
         assert!(text.contains("glow_spread = 0.08\n"), "{text}");
         assert!(text.contains("glow_spread = 0.3\n"), "{text}");
@@ -329,6 +335,61 @@ mod tests {
         let config = parse(text).unwrap();
         assert_eq!(config.outputs[0].segments, None);
         assert_eq!(config.outputs[0].glow_spread, Some(0.3));
+    }
+
+    #[test]
+    fn version_2_overlay_outputs_follow_the_global_backing() {
+        let text = "version = 2\n\
+            [[outputs]]\nmode = \"Overlay\"\n\
+            [[outputs]]\nmode = \"Dedicated\"\n";
+        let config = parse(text).unwrap();
+        assert_eq!(config.look.backing, GlowMode::Overlay);
+        assert_eq!(config.outputs[0].mode, None);
+        assert_eq!(config.outputs[1].mode, Some(GlowMode::Dedicated));
+        assert_eq!(config.version, CONFIG_VERSION);
+    }
+
+    #[test]
+    fn version_1_goes_through_every_migration() {
+        let config = parse("[[outputs]]\nmode = \"Overlay\"\nopacity = 0.5\n").unwrap();
+        assert_eq!(config.outputs[0].mode, None);
+        assert_eq!(config.outputs[0].opacity, None);
+    }
+
+    #[test]
+    fn explicit_overlay_in_a_current_file_is_an_override() {
+        let text = format!(
+            "version = {CONFIG_VERSION}\n[look]\nbacking = \"Dedicated\"\n\
+            [[outputs]]\nmode = \"Overlay\"\n[[outputs]]\n"
+        );
+        let config = parse(&text).unwrap();
+        assert_eq!(config.outputs[0].mode, Some(GlowMode::Overlay));
+        assert_eq!(config.outputs[1].mode, None);
+        assert_eq!(
+            config.outputs[1].effective_mode(&config.look),
+            GlowMode::Dedicated
+        );
+    }
+
+    #[test]
+    fn output_without_an_override_stays_without_one_after_saving() {
+        let mut config = Config::default();
+        config.outputs.push(OutputConfig::default());
+        let text = toml::to_string_pretty(&config).unwrap();
+        let outputs = &text[text.find("[[outputs]]").unwrap()..];
+        assert!(!outputs.contains("mode"), "{outputs}");
+        assert_eq!(parse(&text).unwrap().outputs[0].mode, None);
+    }
+
+    #[test]
+    fn ui_names_are_accepted_for_the_backing() {
+        let text = format!(
+            "version = {CONFIG_VERSION}\n[look]\nbacking = \"Black\"\n\
+            [[outputs]]\nmode = \"Transparent\"\n"
+        );
+        let config = parse(&text).unwrap();
+        assert_eq!(config.look.backing, GlowMode::Dedicated);
+        assert_eq!(config.outputs[0].mode, Some(GlowMode::Overlay));
     }
 
     #[test]

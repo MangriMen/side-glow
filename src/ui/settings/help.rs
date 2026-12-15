@@ -41,13 +41,13 @@ pub const MAP_MANUAL: &str = "The strips show the current glow colors. Choose ca
 
 pub const BRIGHTNESS: &str = "Multiplies the glow color. Above 1 lets dark scenes glow brighter.";
 pub const SATURATION: &str = "Color intensity: 0 is grayscale, 1 is as captured, 2 is boosted.";
-pub const OPACITY: &str = "Maximum opacity of Overlay glows at the edge next to the main \
+pub const OPACITY: &str = "Maximum opacity of Transparent glows at the edge next to the main \
     screen. Lower values keep the windows underneath visible.\n\
-    Not used in Dedicated mode.";
-pub const BLACK_TRANSPARENT: &str = "Dark parts of an Overlay glow fade out instead of \
+    Not used with a Black backing.";
+pub const BLACK_TRANSPARENT: &str = "Dark parts of a Transparent glow fade out instead of \
     dimming the windows underneath, so black bars and dark scenes leave the neighbouring \
     screen untouched.\n\
-    Overlay only: Dedicated glows always fade into black.";
+    Transparent backing only: a Black backing always fades into black.";
 pub const GLOW_SPREAD: &str = "How quickly the glow fades away from the edge, as a \
     fraction of the neighbouring monitor's width (or height, for monitors above and \
     below). Smaller values give a tighter, more contained glow; larger values spread \
@@ -66,9 +66,15 @@ pub const STRIDE: &str = "Only every Nth pixel of a capture zone is averaged, in
     directions. Higher is cheaper and usually looks the same.";
 
 pub const OUTPUT_ENABLED: &str = "Turn this glow on or off.";
-pub const MODE: &str = "Overlay: a transparent layer on top of whatever that monitor \
-    shows; clicks pass through it.\n\
-    Dedicated: the monitor is used only as a light; the glow fades into black.";
+pub const MODE: &str = "What the glow of this output is drawn on. \"Use global\" follows \
+    the Backing setting of the Look section.\n\
+    Transparent: a layer on top of whatever that monitor shows; clicks pass through it.\n\
+    Black: the monitor is used only as a light; the glow fades into black, and the window \
+    takes the clicks without taking the focus.";
+pub const BACKING: &str = "What the glow is drawn on, for all outputs that don't override it.\n\
+    Transparent: a layer on top of whatever the monitor shows; clicks pass through it.\n\
+    Black: the monitor is used only as a light; the glow fades into black, and the window \
+    takes the clicks without taking the focus.";
 pub const MAPPING: &str = "Stretch: the whole edge of the captured screen is spread over \
     the whole side of this monitor.\n\
     Aligned: only the parts of the edges that physically face each other are used \

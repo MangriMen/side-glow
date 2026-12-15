@@ -143,14 +143,19 @@ fn output_editor(
     capture: &CaptureConfig,
     look: &LookConfig,
 ) {
+    let global = look.backing;
     combo(
         ui,
         ("mode", index),
-        "Mode",
+        "Backing",
         help::MODE,
         &mut output.mode,
-        &GlowMode::ALL,
-        |m| m.label(),
+        &[None, Some(GlowMode::Overlay), Some(GlowMode::Dedicated)],
+        |m| match (m, global) {
+            (None, GlowMode::Overlay) => "Use global (Transparent)",
+            (None, GlowMode::Dedicated) => "Use global (Black)",
+            (Some(mode), _) => mode.label(),
+        },
     );
     combo(
         ui,
@@ -177,7 +182,7 @@ fn output_editor(
         capture.zone_depth_px,
         ZONE_DEPTH_RANGE,
     );
-    if output.mode == GlowMode::Overlay {
+    if output.effective_mode(look) == GlowMode::Overlay {
         override_slider(
             ui,
             "Opacity",

@@ -9,7 +9,7 @@ mod widgets;
 use crate::capture::SessionStatus;
 use crate::config::{
     BARS_MANUAL_RANGE, BARS_MIN_SIZE_RANGE, BARS_THRESHOLD_RANGE, BRIGHTNESS_RANGE, BlackBarsMode,
-    CaptureConfig, Config, FPS_RANGE, GLOW_SPREAD_RANGE, LookConfig, OPACITY_RANGE,
+    CaptureConfig, Config, FPS_RANGE, GLOW_SPREAD_RANGE, GlowMode, LookConfig, OPACITY_RANGE,
     SATURATION_RANGE, SEGMENTS_RANGE, SMOOTHING_RANGE, STRIDE_RANGE, ZONE_DEPTH_RANGE,
 };
 use crate::display::MonitorInfo;
@@ -160,6 +160,15 @@ fn status_line(ui: &mut egui::Ui, status: &[(String, SessionStatus)], paused: bo
 }
 
 fn look_section(ui: &mut egui::Ui, look: &mut LookConfig) {
+    combo(
+        ui,
+        "backing",
+        "Backing",
+        help::BACKING,
+        &mut look.backing,
+        &GlowMode::ALL,
+        |m| m.label(),
+    );
     slider(
         ui,
         &mut look.brightness,

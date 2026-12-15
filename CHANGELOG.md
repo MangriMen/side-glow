@@ -46,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The glow's backing is now a global "Backing" setting (Transparent or Black), and an output can
+  override it ("Use global" by default). These are the old Overlay and Dedicated modes under new
+  names. Existing outputs follow the global setting unless they were Dedicated. An output that
+  appears later (a newly connected monitor) starts Transparent. A Black backing takes the clicks
+  without taking the focus from the window below.
+- The config file is version 3. A build older than this one reads it but does not save changes,
+  and it ignores the global backing, so every glow there is transparent.
 - The config and the log moved from `%APPDATA%` to `%LOCALAPPDATA%\SideGlow`, because the
   config holds device paths of one machine. An existing config is copied on first start.
 
