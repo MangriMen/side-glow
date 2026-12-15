@@ -22,7 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The bar settings have their own "Black bars" section with a scheme of each captured monitor
   (bar sizes in pixels and percent, picture size and aspect ratio, the "Smallest bar" limit, what
   Auto found) and a "Use as manual" button that keeps the bars found by Auto.
-- `letterbox`, `pillarbox` and `bars-cycle` modes in the `test_pattern` example.
+- `letterbox`, `pillarbox` and `bars-cycle` modes in the `test_pattern` example. Its window is
+  no longer always on top, has no rounded corners, shows what it is doing in the middle and
+  closes with Q.
 - "Hide capture zones from screenshots" setting (on by default), separate from the one for the glow.
 - Only one SideGlow runs at a time; starting it again opens the settings of the running one.
 - "Start with Windows" in the settings.

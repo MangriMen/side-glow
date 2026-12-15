@@ -225,9 +225,7 @@ impl Insets {
             right: px(manual.right, width),
         }
     }
-}
 
-impl Insets {
     /// These bars in percent of a `width`×`height` frame, rounded to 0.1 and limited to the
     /// manual range.
     pub fn to_manual(self, width: u32, height: u32) -> ManualBars {
@@ -304,7 +302,7 @@ pub fn preview_insets(output: &ResolvedOutput, reported: Option<(Insets, (u32, u
     source_insets(&output.bars, (width, height), reported)
 }
 
-/// `preview_insets` for a monitor of `size` pixels and the bar settings `bars`.
+/// `preview_insets` for a monitor of `(width, height)` pixels and the bar settings `bars`.
 pub fn source_insets(
     bars: &BlackBarsConfig,
     (width, height): (u32, u32),

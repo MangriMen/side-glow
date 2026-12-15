@@ -49,9 +49,9 @@ const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
 
 /// Placement corrections to try before giving up (e.g. if Windows refuses the size).
 const MAX_PLACEMENT_ATTEMPTS: u32 = 8;
-/// Passes after which a hidden overlay is shown even if no frame was seen rendered, so a
+/// Time after which a hidden overlay is shown even if no frame was seen rendered, so a
 /// window can't stay invisible for good (see `update`).
-const SHOW_FALLBACK_PASSES: u32 = 30;
+const SHOW_FALLBACK: std::time::Duration = std::time::Duration::from_secs(1);
 /// Passes to look for the window of a new overlay before giving up on tuning it.
 const MAX_TUNE_ATTEMPTS: u32 = 5;
 
@@ -89,8 +89,8 @@ pub struct OverlayState {
     hidden: Option<bool>,
     native_for: Option<PxRect>,
     native_attempts: u32,
-    /// Passes done while the window was still hidden, and whether it was shown since.
-    passes: u32,
+    /// When the first pass of the still hidden window was, and whether it was shown since.
+    hidden_since: Option<std::time::Instant>,
     shown: bool,
     /// Set by `FrameProbe` when the window's first frame is being rendered.
     rendered: Arc<AtomicBool>,
@@ -170,8 +170,10 @@ impl OverlayState {
         // earlier, Windows keeps painting its initial surface opaque white over the part of
         // the window that existed at creation, whatever the swapchain alpha says.
         if !self.shown {
-            self.passes += 1;
-            if self.rendered.load(Ordering::Acquire) || self.passes >= SHOW_FALLBACK_PASSES {
+            let since = *self
+                .hidden_since
+                .get_or_insert_with(std::time::Instant::now);
+            if self.rendered.load(Ordering::Acquire) || since.elapsed() >= SHOW_FALLBACK {
                 self.shown = true;
                 ctx.send_viewport_cmd(ViewportCommand::Visible(true));
             } else {

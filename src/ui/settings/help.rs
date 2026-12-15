@@ -27,7 +27,8 @@ pub const BARS_THRESHOLD: &str = "Pixels up to this brightness (0-255) count as 
 pub const BARS_MIN_SIZE: &str = "Bars thinner than this, in percent of the screen size, are \
     ignored.";
 pub const BARS_USE_AS_MANUAL: &str = "Switches to Manual with the bars found now, so you can \
-    adjust them or keep them when the screen shows something else.";
+    adjust them or keep them when the screen shows something else. The manual bars are the \
+    same for all monitors, so the button is shown only while one monitor has bars.";
 pub const BARS_MANUAL: &str = "Size of the bar on this side, in percent of the screen size.";
 pub const MAP_AUTO: &str = "Captured monitors are highlighted; click a monitor to toggle \
     capturing it. The strips show the current glow colors.";

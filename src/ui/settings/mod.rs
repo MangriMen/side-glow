@@ -261,7 +261,9 @@ fn black_bars_section(
     match bars.mode {
         BlackBarsMode::Off => {}
         BlackBarsMode::Auto => {
-            let found = schemes.iter().find(|s| s.insets != Insets::default());
+            // The manual bars are the same for every monitor, so only one source can give them.
+            let mut with_bars = schemes.iter().filter(|s| s.insets != Insets::default());
+            let found = with_bars.next().filter(|_| with_bars.next().is_none());
             if let Some(s) = found
                 && ui
                     .button("Use as manual")
