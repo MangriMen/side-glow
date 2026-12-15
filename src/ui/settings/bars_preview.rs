@@ -224,11 +224,11 @@ pub fn bars_preview(
     sources: &[SourceScheme],
     mut cutout: Option<&mut Cutout>,
 ) {
-    for source in sources {
+    for (index, source) in sources.iter().enumerate() {
         if source.size.0 == 0 || source.size.1 == 0 {
             continue;
         }
-        scheme(ui, bars, source, cutout.as_deref_mut());
+        scheme(ui, bars, source, index, cutout.as_deref_mut());
     }
 }
 
@@ -236,6 +236,7 @@ fn scheme(
     ui: &mut egui::Ui,
     bars: &BlackBarsConfig,
     source: &SourceScheme,
+    index: usize,
     cutout: Option<&mut Cutout>,
 ) {
     let (width, height) = source.size;
@@ -347,7 +348,7 @@ fn scheme(
     );
 
     if let Some(cutout) = cutout {
-        let id = ui.id().with(("cutout", &source.name));
+        let id = ui.id().with(("cutout", index));
         cutout_editor(ui, &painter, frame, id, cutout);
     }
 
