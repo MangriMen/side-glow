@@ -6,6 +6,10 @@
 //! - fast:   a grid of random colors changing 30 times per second (busy video)
 //! - burst:  like fast for a few seconds, then freezes on the static colors and stops
 //!   redrawing. The glow must end up matching the frozen picture (the last frame is not lost).
+//! - letterbox: the static colors in a 2.39:1 picture with black bars above and below
+//! - pillarbox: the static colors in a 4:3 picture with black bars on the sides
+//! - bars-cycle: letterbox, the full screen, pillarbox, six seconds each, over and over;
+//!   during the letterbox, "subtitles" blink in the lower bar (they must not move the bars)
 
 use eframe::egui::{self, Color32, Rect, ecolor::Hsva};
 use std::time::Duration;
@@ -16,7 +20,15 @@ enum Mode {
     Slow,
     Fast,
     Burst,
+    Letterbox,
+    Pillarbox,
+    BarsCycle,
 }
+
+/// The size of the bars: a 2.39:1 picture on a 16:9 screen, and a 4:3 picture.
+const LETTERBOX_BAR: f32 = 0.128;
+const PILLARBOX_BAR: f32 = 0.125;
+const CYCLE_SECONDS: f32 = 6.0;
 
 const GRID: (u32, u32) = (16, 9);
 const FAST_INTERVAL: Duration = Duration::from_millis(33);
@@ -28,8 +40,14 @@ fn main() -> eframe::Result<()> {
         Some("slow") => Mode::Slow,
         Some("fast") => Mode::Fast,
         Some("burst") => Mode::Burst,
+        Some("letterbox") => Mode::Letterbox,
+        Some("pillarbox") => Mode::Pillarbox,
+        Some("bars-cycle") => Mode::BarsCycle,
         Some(other) => {
-            eprintln!("unknown mode '{other}', expected static, slow, fast or burst");
+            eprintln!(
+                "unknown mode '{other}', expected static, slow, fast, burst, letterbox, \
+                 pillarbox or bars-cycle"
+            );
             std::process::exit(2);
         }
     };
@@ -69,9 +87,14 @@ struct Pattern {
 impl eframe::App for Pattern {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         fit_to_monitor(ui.ctx());
-        let rect = ui.max_rect();
+        let screen = ui.max_rect();
         let time = ui.input(|i| i.time) as f32;
         let start = *self.started.get_or_insert(time);
+        ui.painter().rect_filled(screen, 0.0, Color32::BLACK);
+        let rect = picture_rect(self.mode, screen, time - start);
+        if self.mode == Mode::BarsCycle {
+            draw_subtitles(ui.painter(), screen, time - start);
+        }
         let frozen = self.mode == Mode::Burst && time - start >= BURST_SECONDS;
         let (cols, rows) = GRID;
         for row in 0..rows {
@@ -87,7 +110,9 @@ impl eframe::App for Pattern {
                     )),
                 );
                 let color = match self.mode {
-                    Mode::Static => static_color(col, cols),
+                    Mode::Static | Mode::Letterbox | Mode::Pillarbox | Mode::BarsCycle => {
+                        static_color(col, cols)
+                    }
                     Mode::Slow => {
                         let hue = (col as f32 / cols as f32
                             + row as f32 / rows as f32 * 0.5
@@ -102,9 +127,20 @@ impl eframe::App for Pattern {
                 ui.painter().rect_filled(cell, 0.0, color);
             }
         }
+        if matches!(
+            self.mode,
+            Mode::Letterbox | Mode::Pillarbox | Mode::BarsCycle
+        ) {
+            draw_marker(ui.painter(), rect, time);
+        }
 
         match self.mode {
             Mode::Static => {}
+            // Moving video: the capture only delivers a frame when the screen changes, and
+            // the bars are found from several frames.
+            Mode::Letterbox | Mode::Pillarbox | Mode::BarsCycle => {
+                ui.ctx().request_repaint_after(Duration::from_millis(100));
+            }
             Mode::Slow => ui.ctx().request_repaint(),
             Mode::Fast => {
                 self.tick += 1;
@@ -123,6 +159,50 @@ impl eframe::App for Pattern {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
+}
+
+/// The part of the screen the colors are drawn in; the rest stays black.
+fn picture_rect(mode: Mode, screen: Rect, elapsed: f32) -> Rect {
+    let mode = match mode {
+        Mode::BarsCycle => match (elapsed / CYCLE_SECONDS) as u32 % 3 {
+            0 => Mode::Letterbox,
+            1 => Mode::Static,
+            _ => Mode::Pillarbox,
+        },
+        other => other,
+    };
+    match mode {
+        Mode::Letterbox => screen.shrink2(egui::vec2(0.0, screen.height() * LETTERBOX_BAR)),
+        Mode::Pillarbox => screen.shrink2(egui::vec2(screen.width() * PILLARBOX_BAR, 0.0)),
+        _ => screen,
+    }
+}
+
+/// A small square that moves around the middle of the picture, far from its edges, so the
+/// screen changes the way it does while a video plays.
+fn draw_marker(painter: &egui::Painter, picture: Rect, time: f32) {
+    let offset = (time * 2.0).sin() * picture.width() * 0.1;
+    let size = picture.height().min(picture.width()) * 0.04;
+    let center = picture.center() + egui::vec2(offset, 0.0);
+    painter.rect_filled(
+        Rect::from_center_size(center, egui::vec2(size, size)),
+        0.0,
+        Color32::WHITE,
+    );
+}
+
+/// A bright strip in the middle of the lower bar for one second out of three, like subtitles.
+fn draw_subtitles(painter: &egui::Painter, screen: Rect, elapsed: f32) {
+    let letterbox = ((elapsed / CYCLE_SECONDS) as u32).is_multiple_of(3);
+    if !letterbox || elapsed % 3.0 >= 1.0 {
+        return;
+    }
+    let bar = screen.height() * LETTERBOX_BAR;
+    let strip = Rect::from_center_size(
+        egui::pos2(screen.center().x, screen.bottom() - bar / 2.0),
+        egui::vec2(screen.width() * 0.4, bar * 0.3),
+    );
+    painter.rect_filled(strip, 0.0, Color32::WHITE);
 }
 
 /// Covers the primary monitor exactly, correcting the window until it does.

@@ -2,7 +2,10 @@
 //! capture segments on a source edge map onto the target monitor.
 
 use super::{MonitorInfo, PxRect};
-use crate::config::{Config, Edge, OutputConfig, OutputKey, SegmentMapping};
+use crate::config::bars::ManualBars;
+use crate::config::{
+    BlackBarsConfig, BlackBarsMode, Config, Edge, OutputConfig, OutputKey, SegmentMapping,
+};
 use std::collections::HashSet;
 
 /// Gap in pixels still treated as "touching" (some drivers leave off-by-one seams).
@@ -102,6 +105,7 @@ pub struct ResolvedOutput {
     /// Effective values: the output's override or the global setting.
     pub segment_count: u32,
     pub zone_depth_px: u32,
+    pub bars: BlackBarsConfig,
 }
 
 pub fn resolve(config: &Config, monitors: &[MonitorInfo]) -> Vec<ResolvedOutput> {
@@ -127,6 +131,7 @@ pub fn resolve(config: &Config, monitors: &[MonitorInfo]) -> Vec<ResolvedOutput>
                 segments: SegmentLayout::new(o.mapping, o.source_edge, &source.rect, &target.rect),
                 segment_count: o.segments.unwrap_or(config.capture.segments),
                 zone_depth_px: o.zone_depth_px.unwrap_or(config.capture.zone_depth_px),
+                bars: config.capture.black_bars.clone(),
             })
         })
         .collect()
@@ -186,42 +191,130 @@ impl SegmentLayout {
     }
 }
 
-/// Capture zone `(x0, y0, x1, y1)` inside a `width`×`height` frame for the given edge.
-pub fn capture_zone(width: u32, height: u32, edge: Edge, depth: u32) -> (u32, u32, u32, u32) {
-    let depth_x = depth.clamp(1, width.max(1));
-    let depth_y = depth.clamp(1, height.max(1));
+/// A rectangle `(x0, y0, x1, y1)` inside a frame, end-exclusive.
+pub type FrameRect = (u32, u32, u32, u32);
+
+/// Black bars on each side of a frame, in pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Insets {
+    pub top: u32,
+    pub bottom: u32,
+    pub left: u32,
+    pub right: u32,
+}
+
+impl Insets {
+    /// The same bar on both sides of each axis, as the automatic detection finds them.
+    pub fn symmetric(vertical: u32, horizontal: u32) -> Self {
+        Self {
+            top: vertical,
+            bottom: vertical,
+            left: horizontal,
+            right: horizontal,
+        }
+    }
+
+    /// Manual bars, given in percent of the frame size.
+    pub fn from_manual(width: u32, height: u32, manual: &ManualBars) -> Self {
+        let px = |pct: f32, size: u32| (f64::from(pct) / 100.0 * f64::from(size)).round() as u32;
+        Self {
+            top: px(manual.top, height),
+            bottom: px(manual.bottom, height),
+            left: px(manual.left, width),
+            right: px(manual.right, width),
+        }
+    }
+}
+
+/// The largest bar on one side of an axis of `size` pixels: two of them leave a fifth.
+pub fn max_inset(size: u32) -> u32 {
+    size * 2 / 5
+}
+
+/// The picture inside a `width`×`height` frame. Every bar is limited to `max_inset`, so the
+/// result is never empty, whatever the insets or the frame size are.
+pub fn content_rect(width: u32, height: u32, insets: Insets) -> FrameRect {
+    let (max_x, max_y) = (max_inset(width), max_inset(height));
+    (
+        insets.left.min(max_x),
+        insets.top.min(max_y),
+        width - insets.right.min(max_x),
+        height - insets.bottom.min(max_y),
+    )
+}
+
+/// Capture zone along one edge of `content`, `depth` pixels deep (at least 1, at most the
+/// size of `content`).
+pub fn capture_zone_in(content: FrameRect, edge: Edge, depth: u32) -> FrameRect {
+    let (x0, y0, x1, y1) = content;
+    let depth_x = depth.clamp(1, (x1 - x0).max(1));
+    let depth_y = depth.clamp(1, (y1 - y0).max(1));
     match edge {
-        Edge::Left => (0, 0, depth_x, height),
-        Edge::Right => (width - depth_x, 0, width, height),
-        Edge::Top => (0, 0, width, depth_y),
-        Edge::Bottom => (0, height - depth_y, width, height),
+        Edge::Left => (x0, y0, x0 + depth_x, y1),
+        Edge::Right => (x1 - depth_x, y0, x1, y1),
+        Edge::Top => (x0, y0, x1, y0 + depth_y),
+        Edge::Bottom => (x0, y1 - depth_y, x1, y1),
+    }
+}
+
+/// Maps a fraction of a frame axis of `len` pixels onto the picture that starts at `start`
+/// and is `content_len` pixels long, clamped to the picture. The segments of an aligned
+/// output are fractions of the physical monitor, so a bar must not shift them: what faces
+/// a bar gets the color at the edge of the picture.
+pub fn project_onto_content(fraction: f32, len: u32, start: u32, content_len: u32) -> f32 {
+    let px = fraction * len as f32 - start as f32;
+    (px / content_len.max(1) as f32).clamp(0.0, 1.0)
+}
+
+/// The bars the preview can know about: only manual ones, as the detected bars live in the
+/// capture session.
+pub fn static_insets(output: &ResolvedOutput, width: u32, height: u32) -> Insets {
+    match output.bars.mode {
+        BlackBarsMode::Manual => Insets::from_manual(width, height, &output.bars.manual),
+        BlackBarsMode::Off | BlackBarsMode::Auto => Insets::default(),
     }
 }
 
 /// The sampled part of the source monitor, in virtual desktop pixels.
 pub fn zone_rect(output: &ResolvedOutput) -> PxRect {
     let src = &output.source.rect;
-    let (x0, y0, x1, y1) = capture_zone(
-        src.width().max(0) as u32,
-        src.height().max(0) as u32,
-        output.config.source_edge,
-        output.zone_depth_px,
-    );
+    let (width, height) = (src.width().max(0) as u32, src.height().max(0) as u32);
+    let content = content_rect(width, height, static_insets(output, width, height));
+    let (x0, y0, x1, y1) =
+        capture_zone_in(content, output.config.source_edge, output.zone_depth_px);
     let mut rect = PxRect {
         left: src.left + x0 as i32,
         top: src.top + y0 as i32,
         right: src.left + x1 as i32,
         bottom: src.top + y1 as i32,
     };
+    // Segments of a stretched output span the picture, of an aligned one the shared border.
     let (from, to) = output.segments.source;
+    let aligned = output.config.mapping == SegmentMapping::Aligned;
     if output.config.source_edge.is_vertical() {
-        let h = src.height() as f32;
-        rect.top = src.top + (h * from).round() as i32;
-        rect.bottom = src.top + (h * to).round() as i32;
+        let (a, b) = if aligned {
+            (
+                project_onto_content(from, height, content.1, content.3 - content.1),
+                project_onto_content(to, height, content.1, content.3 - content.1),
+            )
+        } else {
+            (0.0, 1.0)
+        };
+        let h = (content.3 - content.1) as f32;
+        rect.top = src.top + content.1 as i32 + (h * a).round() as i32;
+        rect.bottom = src.top + content.1 as i32 + (h * b).round() as i32;
     } else {
-        let w = src.width() as f32;
-        rect.left = src.left + (w * from).round() as i32;
-        rect.right = src.left + (w * to).round() as i32;
+        let (a, b) = if aligned {
+            (
+                project_onto_content(from, width, content.0, content.2 - content.0),
+                project_onto_content(to, width, content.0, content.2 - content.0),
+            )
+        } else {
+            (0.0, 1.0)
+        };
+        let w = (content.2 - content.0) as f32;
+        rect.left = src.left + content.0 as i32 + (w * a).round() as i32;
+        rect.right = src.left + content.0 as i32 + (w * b).round() as i32;
     }
     rect
 }
@@ -432,6 +525,11 @@ mod tests {
         assert_eq!(stretched.target_center(0, 4), 0.125);
     }
 
+    /// The zone of a whole frame, i.e. without bars.
+    fn capture_zone(width: u32, height: u32, edge: Edge, depth: u32) -> FrameRect {
+        capture_zone_in((0, 0, width, height), edge, depth)
+    }
+
     #[test]
     fn capture_zone_is_clamped_to_the_frame() {
         assert_eq!(capture_zone(1920, 1080, Edge::Left, 120), (0, 0, 120, 1080));
@@ -447,6 +545,164 @@ mod tests {
             capture_zone(1920, 1080, Edge::Bottom, 100),
             (0, 980, 1920, 1080)
         );
+    }
+
+    #[test]
+    fn content_rect_is_the_frame_without_bars() {
+        assert_eq!(
+            content_rect(1920, 1080, Insets::default()),
+            (0, 0, 1920, 1080)
+        );
+        let bars = Insets {
+            top: 130,
+            bottom: 130,
+            left: 10,
+            right: 20,
+        };
+        assert_eq!(content_rect(1920, 1080, bars), (10, 130, 1900, 950));
+    }
+
+    #[test]
+    fn content_rect_is_never_empty() {
+        let huge = Insets {
+            top: u32::MAX,
+            bottom: u32::MAX,
+            left: u32::MAX,
+            right: u32::MAX,
+        };
+        // Each bar is cut to two fifths, which leaves a fifth in the middle.
+        assert_eq!(content_rect(1000, 500, huge), (400, 200, 600, 300));
+        for size in 1..=8 {
+            let (x0, y0, x1, y1) = content_rect(size, size, huge);
+            assert!(x1 > x0 && y1 > y0, "size {size}");
+            assert!(x1 <= size && y1 <= size);
+        }
+    }
+
+    #[test]
+    fn manual_bars_are_rounded_from_percent() {
+        let manual = ManualBars {
+            top: 12.0,
+            bottom: 12.0,
+            left: 0.0,
+            right: 25.0,
+        };
+        assert_eq!(
+            Insets::from_manual(1920, 1080, &manual),
+            Insets {
+                top: 130,
+                bottom: 130,
+                left: 0,
+                right: 480
+            }
+        );
+    }
+
+    #[test]
+    fn capture_zone_in_stays_inside_the_content() {
+        let content = (240, 130, 1680, 950);
+        assert_eq!(
+            capture_zone_in(content, Edge::Left, 120),
+            (240, 130, 360, 950)
+        );
+        assert_eq!(
+            capture_zone_in(content, Edge::Right, 120),
+            (1560, 130, 1680, 950)
+        );
+        assert_eq!(
+            capture_zone_in(content, Edge::Top, 100),
+            (240, 130, 1680, 230)
+        );
+        assert_eq!(
+            capture_zone_in(content, Edge::Bottom, 100),
+            (240, 850, 1680, 950)
+        );
+        // Deeper than the picture: the whole picture on that axis.
+        assert_eq!(capture_zone_in(content, Edge::Left, 5000), content);
+        assert_eq!(capture_zone_in(content, Edge::Bottom, 5000), content);
+        // A picture one pixel wide still gives a one-pixel zone.
+        assert_eq!(
+            capture_zone_in((5, 0, 6, 10), Edge::Right, 120),
+            (5, 0, 6, 10)
+        );
+    }
+
+    #[test]
+    fn projection_keeps_the_border_where_it_is() {
+        // 12% bars on a 1000 px axis: the picture is 120..880.
+        let at = |f| project_onto_content(f, 1000, 120, 760);
+        assert_eq!(at(0.25), (250.0 - 120.0) / 760.0);
+        assert_eq!(at(0.75), (750.0 - 120.0) / 760.0);
+        // What faces a bar is pressed to the edge of the picture.
+        assert_eq!(at(0.0), 0.0);
+        assert_eq!(at(0.05), 0.0);
+        assert_eq!(at(1.0), 1.0);
+        // No bars, nothing moves.
+        assert_eq!(project_onto_content(0.3, 1000, 0, 1000), 0.3);
+    }
+
+    fn zone_output(mapping: SegmentMapping, bars: BlackBarsConfig) -> ResolvedOutput {
+        let monitors = [
+            monitor("C", PxRect::new(0, 0, 2560, 1440), true),
+            // Shorter monitor on the right, starting 360 px lower.
+            monitor("R", PxRect::new(2560, 360, 1920, 720), false),
+        ];
+        let sources = source_monitors(&Config::default(), &monitors);
+        let mut outputs = auto_outputs(&monitors, &sources, &[]);
+        outputs[0].mapping = mapping;
+        let mut config = Config {
+            outputs,
+            ..Default::default()
+        };
+        config.capture.black_bars = bars;
+        resolve(&config, &monitors).remove(0)
+    }
+
+    fn manual_bars(top: f32, bottom: f32, left: f32, right: f32) -> BlackBarsConfig {
+        BlackBarsConfig {
+            mode: BlackBarsMode::Manual,
+            manual: ManualBars {
+                top,
+                bottom,
+                left,
+                right,
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_preview_zone_follows_manual_bars() {
+        let mut output = zone_output(SegmentMapping::Stretch, manual_bars(0.0, 0.0, 10.0, 10.0));
+        output.config.source_edge = Edge::Right;
+        output.zone_depth_px = 100;
+        // Pillarbox 256 px each: the zone is the right edge of the picture, over its height.
+        assert_eq!(zone_rect(&output), PxRect::new(2204, 0, 100, 1440));
+
+        // Bars that are off, or only found automatically, don't move the zone.
+        output.bars = BlackBarsConfig {
+            mode: BlackBarsMode::Auto,
+            ..manual_bars(0.0, 0.0, 10.0, 10.0)
+        };
+        assert_eq!(zone_rect(&output), PxRect::new(2460, 0, 100, 1440));
+    }
+
+    #[test]
+    fn aligned_preview_does_not_shift_with_letterbox() {
+        let bars = manual_bars(12.0, 12.0, 0.0, 0.0);
+        let mut output = zone_output(SegmentMapping::Aligned, bars);
+        output.config.source_edge = Edge::Right;
+        output.zone_depth_px = 100;
+        // The target faces 0.25..0.75 of the source, 360..1080 px; the picture is 173..1267.
+        let rect = zone_rect(&output);
+        assert_eq!((rect.top, rect.bottom), (360, 1080));
+
+        // A target that starts above the picture is pressed to the picture's top.
+        let mut output = zone_output(SegmentMapping::Aligned, manual_bars(40.0, 0.0, 0.0, 0.0));
+        output.config.source_edge = Edge::Right;
+        output.segments.source = (0.0, 0.75);
+        let rect = zone_rect(&output);
+        assert_eq!((rect.top, rect.bottom), (576, 1080));
     }
 
     #[test]

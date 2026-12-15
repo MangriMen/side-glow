@@ -1,8 +1,12 @@
 //! Persistent user configuration. Everything here is plain data: the rest of the app
 //! derives capture plans and window specs from it.
 
+pub mod bars;
 pub mod store;
 
+pub use bars::{
+    BARS_MANUAL_RANGE, BARS_MIN_SIZE_RANGE, BARS_THRESHOLD_RANGE, BlackBarsConfig, BlackBarsMode,
+};
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 
@@ -35,8 +39,11 @@ pub struct Config {
     /// Monitors that are captured by the auto layout. Empty means the primary monitor.
     pub sources: Vec<MonitorId>,
     pub show_zone_preview: bool,
-    /// Keep the glow and the zone frames out of screenshots, recordings and our own capture.
+    /// Keep the glow out of screenshots, recordings and our own capture.
     pub hide_from_capture: bool,
+    /// The same for the zone frames; separate so they can be shown in a screenshot (or hidden
+    /// from our own capture, where they would be mistaken for content) without the glow.
+    pub hide_preview_from_capture: bool,
     pub outputs: Vec<OutputConfig>,
 }
 
@@ -50,6 +57,7 @@ impl Default for Config {
             sources: Vec::new(),
             show_zone_preview: false,
             hide_from_capture: true,
+            hide_preview_from_capture: true,
             outputs: Vec::new(),
         }
     }
@@ -105,6 +113,8 @@ pub struct CaptureConfig {
     pub segments: u32,
     /// Depth of the capture zone into the source monitor, in pixels.
     pub zone_depth_px: u32,
+    /// Black bars around the picture, which the capture zones stay inside of.
+    pub black_bars: BlackBarsConfig,
 }
 
 impl Default for CaptureConfig {
@@ -114,6 +124,7 @@ impl Default for CaptureConfig {
             sample_stride: 4,
             segments: 8,
             zone_depth_px: 120,
+            black_bars: BlackBarsConfig::default(),
         }
     }
 }
@@ -124,6 +135,7 @@ impl CaptureConfig {
         self.sample_stride = clamp_range(self.sample_stride, &STRIDE_RANGE);
         self.segments = clamp_range(self.segments, &SEGMENTS_RANGE);
         self.zone_depth_px = clamp_range(self.zone_depth_px, &ZONE_DEPTH_RANGE);
+        self.black_bars.sanitize();
     }
 }
 

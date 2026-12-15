@@ -33,6 +33,8 @@ Get-Content .\SideGlow.exe.sha256
   zones reach further than dim ones.
 - Per-output mode: **Overlay** (transparent, click-through, on top of your windows) or
   **Dedicated** (the monitor is only used as a light and fades into black).
+- Black bars: the capture zones can stay inside the picture of a letterboxed or pillarboxed
+  video, with the bars found automatically or set by hand.
 - Global zone, depth and opacity settings, with per-output overrides.
 - Frame-rate independent smoothing, linear-light color averaging, dithered gradients.
 - Low overhead: only the edge zones are read back from the GPU, and nothing is redrawn
@@ -51,7 +53,15 @@ edited by hand while SideGlow is not running. Release builds write a log to
 with the log next to it, and can run alongside a regular instance.
 
 The glow windows are excluded from screen capture, so they don't show up in screenshots
-or recordings (and don't feed back into the capture).
+or recordings (and don't feed back into the capture). The zone frames have a setting of their
+own for that.
+
+With **Black bars** on Auto, a few lines of the captured monitor are checked four times a
+second. Bars that are the same on both sides of the picture are found; uneven ones (subtitles,
+player controls) are not taken for bars. A change takes about a second to be applied. Dark
+backgrounds around a window count as bars as well. Checks happen only when the screen changes,
+so a still image or a paused video is not re-checked until something moves. A picture smaller
+than about 40% of the screen is not found; use Manual for that.
 
 ## Requirements
 
@@ -70,7 +80,7 @@ cargo test
 ### Benchmark
 
 `examples/test_pattern.rs` opens a full-screen static, slow or fast (video-like) pattern on
-the primary monitor, and `scripts/bench.ps1` measures the CPU and GPU load of several
+the primary monitor (also `letterbox`, `pillarbox` and `bars-cycle` for the black bars), and `scripts/bench.ps1` measures the CPU and GPU load of several
 SideGlow builds against it. Leave the PC idle while it runs.
 
 ```sh

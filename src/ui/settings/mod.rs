@@ -7,8 +7,9 @@ mod widgets;
 
 use crate::capture::SessionStatus;
 use crate::config::{
-    BRIGHTNESS_RANGE, CaptureConfig, Config, FPS_RANGE, GLOW_SPREAD_RANGE, LookConfig,
-    OPACITY_RANGE, SATURATION_RANGE, SEGMENTS_RANGE, SMOOTHING_RANGE, STRIDE_RANGE,
+    BARS_MANUAL_RANGE, BARS_MIN_SIZE_RANGE, BARS_THRESHOLD_RANGE, BRIGHTNESS_RANGE,
+    BlackBarsConfig, BlackBarsMode, CaptureConfig, Config, FPS_RANGE, GLOW_SPREAD_RANGE,
+    LookConfig, OPACITY_RANGE, SATURATION_RANGE, SEGMENTS_RANGE, SMOOTHING_RANGE, STRIDE_RANGE,
     ZONE_DEPTH_RANGE,
 };
 use crate::display::MonitorInfo;
@@ -17,7 +18,7 @@ use crate::glow::bus::ColorBus;
 use eframe::egui::{self, Color32, Sense};
 use monitor_map::monitor_map;
 use outputs::outputs_section;
-use widgets::slider;
+use widgets::{combo, slider};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsAction {
@@ -63,6 +64,11 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
                     "Hide glow from screenshots",
                 )
                 .on_hover_text(help::HIDE_FROM_CAPTURE);
+                ui.checkbox(
+                    &mut view.config.hide_preview_from_capture,
+                    "Hide capture zones from screenshots",
+                )
+                .on_hover_text(help::HIDE_PREVIEW_FROM_CAPTURE);
             });
 
         egui::CollapsingHeader::new("Look")
@@ -211,4 +217,49 @@ fn capture_section(ui: &mut egui::Ui, capture: &mut CaptureConfig) {
         "Sample every Nth pixel",
         help::STRIDE,
     );
+    black_bars_section(ui, &mut capture.black_bars);
+}
+
+fn black_bars_section(ui: &mut egui::Ui, bars: &mut BlackBarsConfig) {
+    combo(
+        ui,
+        "black-bars-mode",
+        "Black bars",
+        help::BLACK_BARS,
+        &mut bars.mode,
+        &BlackBarsMode::ALL,
+        BlackBarsMode::label,
+    );
+    match bars.mode {
+        BlackBarsMode::Off => {}
+        BlackBarsMode::Auto => {
+            ui.add(
+                egui::Slider::new(&mut bars.threshold, BARS_THRESHOLD_RANGE)
+                    .text("Black up to brightness"),
+            )
+            .on_hover_text(help::BARS_THRESHOLD);
+            ui.add(
+                egui::Slider::new(&mut bars.min_size_pct, BARS_MIN_SIZE_RANGE)
+                    .text("Smallest bar")
+                    .suffix(" %"),
+            )
+            .on_hover_text(help::BARS_MIN_SIZE);
+        }
+        BlackBarsMode::Manual => {
+            let manual = &mut bars.manual;
+            for (value, label) in [
+                (&mut manual.top, "Top"),
+                (&mut manual.bottom, "Bottom"),
+                (&mut manual.left, "Left"),
+                (&mut manual.right, "Right"),
+            ] {
+                ui.add(
+                    egui::Slider::new(value, BARS_MANUAL_RANGE)
+                        .text(label)
+                        .suffix(" %"),
+                )
+                .on_hover_text(help::BARS_MANUAL);
+            }
+        }
+    }
 }

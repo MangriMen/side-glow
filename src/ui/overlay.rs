@@ -14,13 +14,30 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::HSTRING;
 
-/// Whether the overlays are excluded from screen capture. On by default: otherwise a glow
-/// shown on a captured monitor would feed back into the colors that are sampled.
-static HIDE_FROM_CAPTURE: AtomicBool = AtomicBool::new(true);
+/// The kinds of overlay window, which are excluded from screen capture independently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlayKind {
+    Glow,
+    ZonePreview,
+}
+
+/// Whether each kind of overlay is excluded from screen capture. On by default: otherwise a
+/// glow shown on a captured monitor would feed back into the colors that are sampled.
+static HIDE_GLOW: AtomicBool = AtomicBool::new(true);
+static HIDE_PREVIEW: AtomicBool = AtomicBool::new(true);
+
+impl OverlayKind {
+    fn hide_flag(self) -> &'static AtomicBool {
+        match self {
+            Self::Glow => &HIDE_GLOW,
+            Self::ZonePreview => &HIDE_PREVIEW,
+        }
+    }
+}
 
 /// Returns whether the setting changed, in which case the overlays need a pass to apply it.
-pub fn set_hide_from_capture(hide: bool) -> bool {
-    HIDE_FROM_CAPTURE.swap(hide, Ordering::Relaxed) != hide
+pub fn set_hide_from_capture(kind: OverlayKind, hide: bool) -> bool {
+    kind.hide_flag().swap(hide, Ordering::Relaxed) != hide
 }
 
 /// Tells DWM not to draw an accent border, matching `DWMWA_COLOR_NONE` in the Win32 headers
@@ -122,7 +139,7 @@ impl OverlayState {
     /// egui positions are in points of the window's current monitor, which is ambiguous
     /// with mixed DPI. So the actual physical rectangle is compared with the wanted one
     /// and corrected until they match.
-    pub fn update(&mut self, ctx: &egui::Context, title: &str, rect: PxRect) {
+    pub fn update(&mut self, ctx: &egui::Context, title: &str, rect: PxRect, kind: OverlayKind) {
         if !self.tuned && self.tune_attempts < MAX_TUNE_ATTEMPTS {
             // The window may not exist yet on the first pass, so a miss is retried a few
             // times (once per viewport pass) before giving up.
@@ -132,7 +149,7 @@ impl OverlayState {
             self.tuned = self.hwnd.is_some();
         }
         if let Some(hwnd) = self.hwnd {
-            let hide = HIDE_FROM_CAPTURE.load(Ordering::Relaxed);
+            let hide = kind.hide_flag().load(Ordering::Relaxed);
             if self.hidden != Some(hide) {
                 self.hidden = Some(hide);
                 apply_capture_exclusion(HWND(hwnd as *mut std::ffi::c_void), title, hide);

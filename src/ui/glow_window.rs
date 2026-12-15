@@ -1,6 +1,6 @@
 //! The glow itself: one borderless window covering the target monitor per output.
 
-use super::overlay::{OverlayState, overlay_builder};
+use super::overlay::{OverlayKind, OverlayState, overlay_builder};
 use crate::config::{Edge, GlowMode, LookConfig, OutputKey};
 use crate::display::PxRect;
 use crate::display::layout::{ResolvedOutput, SegmentLayout};
@@ -120,7 +120,9 @@ impl GlowWindow {
 
 fn render(ui: &mut egui::Ui, spec: &GlowSpec, state: &mut GlowState, bus: &ColorBus) {
     let ctx = ui.ctx().clone();
-    state.overlay.update(&ctx, &spec.title, spec.rect);
+    state
+        .overlay
+        .update(&ctx, &spec.title, spec.rect, OverlayKind::Glow);
 
     let animating = match bus.latest(spec.key) {
         Some(colors) => {
