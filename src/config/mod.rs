@@ -1,8 +1,12 @@
 //! Persistent user configuration. Everything here is plain data: the rest of the app
 //! derives capture plans and window specs from it.
 
+pub mod bars;
 pub mod store;
 
+pub use bars::{
+    BARS_MANUAL_RANGE, BARS_MIN_SIZE_RANGE, BARS_THRESHOLD_RANGE, BlackBarsConfig, BlackBarsMode,
+};
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 
@@ -109,6 +113,8 @@ pub struct CaptureConfig {
     pub segments: u32,
     /// Depth of the capture zone into the source monitor, in pixels.
     pub zone_depth_px: u32,
+    /// Black bars around the picture, which the capture zones stay inside of.
+    pub black_bars: BlackBarsConfig,
 }
 
 impl Default for CaptureConfig {
@@ -118,6 +124,7 @@ impl Default for CaptureConfig {
             sample_stride: 4,
             segments: 8,
             zone_depth_px: 120,
+            black_bars: BlackBarsConfig::default(),
         }
     }
 }
@@ -128,6 +135,7 @@ impl CaptureConfig {
         self.sample_stride = clamp_range(self.sample_stride, &STRIDE_RANGE);
         self.segments = clamp_range(self.segments, &SEGMENTS_RANGE);
         self.zone_depth_px = clamp_range(self.zone_depth_px, &ZONE_DEPTH_RANGE);
+        self.black_bars.sanitize();
     }
 }
 

@@ -3,13 +3,29 @@
 pub const AUTO_LAYOUT: &str = "Create a glow on every monitor that touches a captured \
     monitor, and keep it up to date when monitors are connected or moved.\n\
     Turn off to add and edit outputs by hand.";
-pub const ZONE_PREVIEW: &str = "Draw red frames around the areas of the screen that are sampled.";
+pub const ZONE_PREVIEW: &str = "Draw red frames around the areas of the screen that are \
+    sampled. Black bars set by hand are taken into account; the ones found automatically are \
+    not shown yet.";
 pub const HIDE_FROM_CAPTURE: &str = "Keeps the glow out of screenshots and screen recordings. \
     Leave it on while a glowing monitor is also captured: otherwise the glow is sampled and \
     feeds back into itself.";
 pub const HIDE_PREVIEW_FROM_CAPTURE: &str = "Keeps the red capture-zone frames out of \
     screenshots and screen recordings, and out of SideGlow's own capture, where they would \
     be mistaken for part of the picture. Turn it off to show the frames in a screenshot.";
+pub const BLACK_BARS: &str = "Black bars around the picture, like the ones of a movie with a \
+    different aspect ratio. The capture zones stay inside the picture, so the neighbouring \
+    monitors glow with its colors instead of black.\n\
+    Off: the whole screen is the picture.\n\
+    Auto: the bars are found by looking at a few lines of the screen. Bars that are not the \
+    same on both sides (subtitles, a player's controls) are not taken for bars, and a change \
+    takes about a second.\n\
+    Manual: you set the bars.";
+pub const BARS_THRESHOLD: &str = "Pixels up to this brightness (0-255) count as black. Raise \
+    it if the bars of a video are not quite black. Dark backgrounds around a window count \
+    as bars too.";
+pub const BARS_MIN_SIZE: &str = "Bars thinner than this, in percent of the screen size, are \
+    ignored.";
+pub const BARS_MANUAL: &str = "Size of the bar on this side, in percent of the screen size.";
 pub const MAP_AUTO: &str = "Captured monitors are highlighted; click a monitor to toggle \
     capturing it. The strips show the current glow colors.";
 pub const MAP_MANUAL: &str = "The strips show the current glow colors. Choose captured \

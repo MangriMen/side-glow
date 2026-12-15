@@ -1,6 +1,8 @@
-use super::SourcePlan;
-use super::sampler::ZoneSampler;
-use crate::display::layout::capture_zone;
+use super::bars::{BarsTracker, DETECT_INTERVAL, detect};
+use super::sampler::{StripSampler, ZoneSampler};
+use super::{SourcePlan, zone_geometry};
+use crate::config::BlackBarsMode;
+use crate::display::layout::{Insets, content_rect};
 use crate::glow::bus::ColorBus;
 use parking_lot::{Condvar, Mutex};
 use std::sync::Arc;
@@ -75,6 +77,14 @@ struct Shared {
 struct State {
     context: ID3D11DeviceContext,
     samplers: Vec<ZoneSampler>,
+    /// The lines the black bars are found from, and what they have shown so far.
+    strips: StripSampler,
+    bars: BarsTracker,
+    /// Size of the last frame; the bars are in pixels, so a new size starts them over.
+    frame_size: Option<(u32, u32)>,
+    /// When the lines were last read. Taken at the read, not at the copy: a frame that is
+    /// dropped before it is read must not use up the reading.
+    last_strips: Option<Instant>,
     /// Shared with the late-frame thread: a frame it publishes uses up a slot too.
     limiter: FrameLimiter,
     /// A frame that was copied but not read back because of the frame limiter.
@@ -92,16 +102,30 @@ impl Shared {
     /// Reads back every zone copied by the last `copy_zone` calls and publishes the colors.
     fn read_and_publish(&self, state: &mut State, plan: &SourcePlan) -> anyhow::Result<()> {
         let State {
-            context, samplers, ..
+            context,
+            samplers,
+            strips,
+            bars,
+            last_strips,
+            ..
         } = state;
         for (zone, sampler) in plan.zones.iter().zip(samplers) {
-            let colors = sampler.read(
-                context,
-                zone.edge.is_vertical(),
-                &zone.spans,
-                plan.sample_stride,
-            )?;
+            let colors = sampler.read(context, zone.edge.is_vertical(), plan.sample_stride)?;
             self.bus.publish(zone.key, colors);
+        }
+
+        // The bars found here are used from the next frame on, which doesn't matter: a
+        // change takes several readings anyway.
+        if strips.is_copied() {
+            let now = Instant::now();
+            *last_strips = Some(now);
+            match strips.read(context) {
+                Ok(Some(lines)) => {
+                    bars.update(detect(&lines.columns, &lines.rows, &plan.bars), now);
+                }
+                Ok(None) => {}
+                Err(err) => log::warn!("failed to read the lines for black bars: {err:#}"),
+            }
         }
         Ok(())
     }
@@ -158,6 +182,10 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
             state: Mutex::new(State {
                 context: ctx.device_context,
                 samplers: Vec::new(),
+                strips: StripSampler::default(),
+                bars: BarsTracker::default(),
+                frame_size: None,
+                last_strips: None,
                 limiter: FrameLimiter::default(),
                 pending: None,
                 closed: false,
@@ -198,22 +226,52 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
         let texture = frame.as_raw_texture();
         let (width, height) = (frame.width(), frame.height());
         let mut state = self.shared.state.lock();
-        let accepted = !limited || state.limiter.accept(Instant::now(), interval);
+        let now = Instant::now();
+        let accepted = !limited || state.limiter.accept(now, interval);
         // The copies below overwrite what a pending frame would read.
         state.pending = None;
         state
             .samplers
             .resize_with(plan.zones.len(), ZoneSampler::default);
 
+        let auto = plan.bars.mode == BlackBarsMode::Auto;
+        if !auto || state.frame_size != Some((width, height)) {
+            state.bars.reset();
+        }
+        state.frame_size = Some((width, height));
+
         // Queue every copy before reading any of them back. A frame that the limiter drops
         // is still copied (a small GPU copy) and read back later if nothing newer arrives.
         {
             let State {
-                context, samplers, ..
+                context,
+                samplers,
+                strips,
+                bars,
+                last_strips,
+                ..
             } = &mut *state;
+
+            // The lines go first, so the wait for the first zone covers them too. A reading
+            // is due when the last one is old enough, and a copy that was dropped without
+            // being read is made again.
+            if auto && last_strips.is_none_or(|t| now.duration_since(t) >= DETECT_INTERVAL) {
+                strips.copy(&self.device, context, texture)?;
+            } else {
+                strips.discard();
+            }
+
+            let insets = match plan.bars.mode {
+                BlackBarsMode::Off => Insets::default(),
+                BlackBarsMode::Auto => bars.insets(),
+                BlackBarsMode::Manual => Insets::from_manual(width, height, &plan.bars.manual),
+            };
+            // The rectangle and the segments are decided here, with the copy, and stay with it
+            // until it is read, even if the bars change before a late frame is published.
+            let content = content_rect(width, height, insets);
             for (zone, sampler) in plan.zones.iter().zip(samplers) {
-                let rect = capture_zone(width, height, zone.edge, zone.depth_px);
-                sampler.copy_zone(&self.device, context, texture, rect)?;
+                let (rect, spans) = zone_geometry((width, height), content, zone);
+                sampler.copy_zone(&self.device, context, texture, rect, spans)?;
             }
         }
 

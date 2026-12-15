@@ -1,11 +1,12 @@
 //! Screen capture sessions: one Windows Graphics Capture session per source monitor.
 
+pub mod bars;
 mod handler;
 pub mod sampler;
 
-use crate::config::{Edge, OutputKey};
+use crate::config::{BlackBarsConfig, Edge, OutputKey, SegmentMapping};
 use crate::display::MonitorInfo;
-use crate::display::layout::ResolvedOutput;
+use crate::display::layout::{FrameRect, ResolvedOutput, capture_zone_in, project_onto_content};
 use crate::glow::bus::ColorBus;
 use handler::{CaptureFlags, ZoneCapture};
 use parking_lot::Mutex;
@@ -52,6 +53,8 @@ pub struct SourcePlan {
     pub monitor: MonitorInfo,
     pub target_fps: u32,
     pub sample_stride: u32,
+    /// Black bars around the picture; the zones are placed inside it.
+    pub bars: BlackBarsConfig,
     pub zones: Vec<ZonePlan>,
 }
 
@@ -60,8 +63,35 @@ pub struct ZonePlan {
     pub key: OutputKey,
     pub edge: Edge,
     pub depth_px: u32,
-    /// Segment spans along the edge, as fractions of the frame size.
+    /// Segment spans along the edge. Stretched ones are fractions of the zone; aligned ones
+    /// (`project_spans`) are fractions of the whole frame, where the monitors face each other.
     pub spans: Vec<(f32, f32)>,
+    pub project_spans: bool,
+}
+
+/// Where a zone is inside `content`, the picture of a frame of `frame` pixels, and its
+/// segments as fractions of the zone.
+pub fn zone_geometry(
+    frame: (u32, u32),
+    content: FrameRect,
+    zone: &ZonePlan,
+) -> (FrameRect, Vec<(f32, f32)>) {
+    let rect = capture_zone_in(content, zone.edge, zone.depth_px);
+    if !zone.project_spans {
+        return (rect, zone.spans.clone());
+    }
+    let (len, start, content_len) = if zone.edge.is_vertical() {
+        (frame.1, content.1, content.3 - content.1)
+    } else {
+        (frame.0, content.0, content.2 - content.0)
+    };
+    let project = |f| project_onto_content(f, len, start, content_len);
+    let spans = zone
+        .spans
+        .iter()
+        .map(|&(a, b)| (project(a), project(b)))
+        .collect();
+    (rect, spans)
 }
 
 /// Groups outputs by their source monitor.
@@ -73,6 +103,7 @@ pub fn plan_sources(outputs: &[ResolvedOutput], target_fps: u32, stride: u32) ->
             edge: output.config.source_edge,
             depth_px: output.zone_depth_px,
             spans: output.segments.source_spans(output.segment_count),
+            project_spans: output.config.mapping == SegmentMapping::Aligned,
         };
         match plans
             .iter_mut()
@@ -83,6 +114,7 @@ pub fn plan_sources(outputs: &[ResolvedOutput], target_fps: u32, stride: u32) ->
                 monitor: output.source.clone(),
                 target_fps,
                 sample_stride: stride,
+                bars: output.bars.clone(),
                 zones: vec![zone],
             }),
         }
@@ -412,6 +444,108 @@ mod tests {
         config.outputs = auto_outputs(&monitors, &sources, &[]);
         let plans = plan_sources(&resolve(&config, &monitors), 30, 4);
         assert_eq!(plans.len(), 2);
+    }
+
+    fn zone(edge: Edge, project_spans: bool, spans: Vec<(f32, f32)>) -> ZonePlan {
+        ZonePlan {
+            key: OutputKey(1),
+            edge,
+            depth_px: 100,
+            spans,
+            project_spans,
+        }
+    }
+
+    #[test]
+    fn without_bars_the_zone_is_the_edge_of_the_frame() {
+        let spans = vec![(0.0, 0.5), (0.5, 1.0)];
+        let frame = (1920, 1080);
+        for project in [false, true] {
+            let (rect, got) = zone_geometry(
+                frame,
+                (0, 0, 1920, 1080),
+                &zone(Edge::Right, project, spans.clone()),
+            );
+            assert_eq!(rect, (1820, 0, 1920, 1080));
+            assert_eq!(got, spans);
+        }
+    }
+
+    #[test]
+    fn stretched_segments_cover_the_picture_whatever_the_bars_are() {
+        let spans = vec![(0.0, 0.5), (0.5, 1.0)];
+        // 12% letterbox: the zone is as tall as the picture and the spans are not touched.
+        let (rect, got) = zone_geometry(
+            (1920, 1080),
+            (0, 130, 1920, 950),
+            &zone(Edge::Left, false, spans.clone()),
+        );
+        assert_eq!(rect, (0, 130, 100, 950));
+        assert_eq!(got, spans);
+    }
+
+    #[test]
+    fn aligned_segments_stay_on_the_physical_border() {
+        // The neighbour faces 0.25..0.75 of the height, in two segments; the picture is
+        // 130..950 of 1080 px, which contains that range, so the segments stay where they are
+        // on the screen, only measured against the picture.
+        let spans = vec![(0.25, 0.5), (0.5, 0.75)];
+        let (rect, got) = zone_geometry(
+            (1920, 1080),
+            (0, 130, 1920, 950),
+            &zone(Edge::Right, true, spans),
+        );
+        assert_eq!(rect, (1820, 130, 1920, 950));
+        let px = |f: f32| 130.0 + f * 820.0;
+        let want = [(270.0, 540.0), (540.0, 810.0)];
+        for ((a, b), (from, to)) in got.into_iter().zip(want) {
+            assert!((px(a) - from).abs() < 0.01 && (px(b) - to).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn aligned_segments_facing_a_bar_get_the_edge_of_the_picture() {
+        // The neighbour faces the top 0.1..0.4 of the screen, but the picture starts at 0.25.
+        let (_, got) = zone_geometry(
+            (1000, 1000),
+            (0, 250, 1000, 750),
+            &zone(Edge::Left, true, vec![(0.1, 0.2), (0.2, 0.4)]),
+        );
+        assert_eq!(got[0], (0.0, 0.0));
+        assert_eq!(got[1].0, 0.0);
+        assert!((got[1].1 - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn horizontal_edges_use_the_width() {
+        let (rect, got) = zone_geometry(
+            (1000, 500),
+            (200, 0, 800, 500),
+            &zone(Edge::Top, true, vec![(0.2, 0.5), (0.5, 0.8)]),
+        );
+        assert_eq!(rect, (200, 0, 800, 100));
+        assert_eq!(got, vec![(0.0, 0.5), (0.5, 1.0)]);
+    }
+
+    #[test]
+    fn bars_reach_the_plan_and_the_zones_know_their_mapping() {
+        use crate::config::{BlackBarsMode, Config};
+        use crate::display::layout::{auto_outputs, resolve, source_monitors};
+
+        let monitors = [monitor("M", 0, true), monitor("R", 1920, false)];
+        let mut config = Config::default();
+        config.capture.black_bars.mode = BlackBarsMode::Manual;
+        config.capture.black_bars.manual.top = 12.0;
+        let sources = source_monitors(&config, &monitors);
+        config.outputs = auto_outputs(&monitors, &sources, &[]);
+        config.outputs[0].mapping = SegmentMapping::Aligned;
+        let plans = plan_sources(&resolve(&config, &monitors), 30, 4);
+        assert_eq!(plans[0].bars, config.capture.black_bars);
+        assert!(plans[0].zones[0].project_spans);
+
+        config.outputs[0].mapping = SegmentMapping::Stretch;
+        let plans = plan_sources(&resolve(&config, &monitors), 30, 4);
+        assert!(!plans[0].zones[0].project_spans);
     }
 
     #[test]

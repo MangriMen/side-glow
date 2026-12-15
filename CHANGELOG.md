@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - "Forget" button for the outputs of monitors that are no longer connected, also with the automatic layout.
 - "Hide glow from screenshots" setting (on by default); turn it off to capture the glow.
+- "Black bars" setting (Off, Auto or Manual): the capture zones stay inside the picture of a
+  letterboxed or pillarboxed video, so the neighbouring monitors glow with its colors instead of
+  black. Auto looks at a few lines of the screen four times a second and needs the same bar on
+  both sides, so subtitles and player controls are not taken for bars. Off by default. With
+  aligned mapping, the zones keep facing the neighbouring monitor, and what faces a bar gets
+  the color at the edge of the picture. The zone frames show manual bars only for now.
+- `letterbox`, `pillarbox` and `bars-cycle` modes in the `test_pattern` example.
 - "Hide capture zones from screenshots" setting (on by default), separate from the one for the glow.
 - Only one SideGlow runs at a time; starting it again opens the settings of the running one.
 - "Start with Windows" in the settings.
