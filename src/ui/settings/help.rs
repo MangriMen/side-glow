@@ -78,7 +78,8 @@ pub const BACKING: &str = "What the glow is drawn on, for all outputs that don't
 pub const FADE_ON_HOVER: &str = "The glow of a monitor fades out completely while the \
     cursor is on that monitor, so what is underneath can be used, and comes back when the \
     cursor leaves. Works with both backings; a Black backing stops taking clicks then.\n\
-    A cursor left on a side monitor keeps its glow off.";
+    A cursor left on a side monitor keeps its glow off, and so does this settings window \
+    while it is open on such a monitor.";
 pub const FADE_MS: &str = "How long the fade takes, in either direction.";
 pub const FADE_OUTPUT: &str = "Fade this output's glow out while the cursor is on its \
     monitor. \"Use global\" follows the Fade on hover setting of the Look section.";

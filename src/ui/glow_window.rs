@@ -100,6 +100,11 @@ fn fade_step(current: f32, target: f32, dt: f32, fade_ms: f32) -> f32 {
     }
 }
 
+/// The black backing before the first colors arrive, faded like the glow.
+fn black_fill(fade: f32) -> Color32 {
+    Color32::from_black_alpha((fade.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
 /// Smoothstep of the fade level, so the fade eases in and out.
 fn eased(level: f32) -> f32 {
     let t = level.clamp(0.0, 1.0);
@@ -215,8 +220,7 @@ fn render(
         // The mesh covers a black backing completely, so this is only for before the
         // first colors.
         if spec.mode == GlowMode::Dedicated && fade > 0.0 {
-            let black = Color32::from_black_alpha((fade * 255.0).round() as u8);
-            ui.painter().rect_filled(rect, 0.0, black);
+            ui.painter().rect_filled(rect, 0.0, black_fill(fade));
         }
     } else if fade > 0.0 {
         ui.painter()
@@ -462,6 +466,13 @@ mod tests {
         assert_eq!(fade_step(1.0, 0.0, 0.0, 150.0), 1.0);
         assert_eq!(fade_step(1.0, 0.0, 0.001, 0.0), 0.0);
         assert_eq!(fade_step(0.0, 1.0, 0.001, 0.0), 1.0);
+    }
+
+    #[test]
+    fn the_empty_backing_fades_with_the_glow() {
+        assert_eq!(black_fill(1.0), Color32::BLACK);
+        assert_eq!(black_fill(0.5).a(), 128);
+        assert_eq!(black_fill(0.0).a(), 0);
     }
 
     #[test]

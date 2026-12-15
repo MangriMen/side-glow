@@ -75,7 +75,15 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
 
         egui::CollapsingHeader::new("Look")
             .default_open(true)
-            .show(ui, |ui| look_section(ui, &mut view.config.look));
+            .show(ui, |ui| {
+                // An output can turn the fade on by itself, so its time is shown for that too.
+                let fading = view
+                    .config
+                    .outputs
+                    .iter()
+                    .any(|o| o.effective_fade(&view.config.look));
+                look_section(ui, &mut view.config.look, fading);
+            });
 
         egui::CollapsingHeader::new("Capture")
             .default_open(true)
@@ -160,7 +168,7 @@ fn status_line(ui: &mut egui::Ui, status: &[(String, SessionStatus)], paused: bo
     }
 }
 
-fn look_section(ui: &mut egui::Ui, look: &mut LookConfig) {
+fn look_section(ui: &mut egui::Ui, look: &mut LookConfig, fading: bool) {
     combo(
         ui,
         "backing",
@@ -208,7 +216,7 @@ fn look_section(ui: &mut egui::Ui, look: &mut LookConfig) {
     .on_hover_text(help::SMOOTHING);
     ui.checkbox(&mut look.fade_on_hover, "Fade on hover")
         .on_hover_text(help::FADE_ON_HOVER);
-    if look.fade_on_hover {
+    if fading {
         ui.add(
             egui::Slider::new(&mut look.fade_ms, FADE_MS_RANGE)
                 .text("Fade time")
