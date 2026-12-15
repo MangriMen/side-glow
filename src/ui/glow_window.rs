@@ -5,7 +5,7 @@ use crate::config::{Edge, GlowMode, LookConfig, OutputKey};
 use crate::display::PxRect;
 use crate::display::layout::{ResolvedOutput, SegmentLayout};
 use crate::glow::bus::ColorBus;
-use crate::glow::color::{adjust, to_color32};
+use crate::glow::color::{BLACK_HI, BLACK_LO, adjust, light_alpha, to_color32};
 use crate::glow::smoothing::Smoother;
 use crate::glow::{Rgb, glow_viewport_id};
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Shape};
@@ -39,6 +39,8 @@ pub struct GlowSpec {
     pub segments: SegmentLayout,
     pub mode: GlowMode,
     pub opacity: f32,
+    /// Overlay only: dark parts of the glow fade out instead of dimming the neighbour.
+    pub black_transparent: bool,
     pub spread: f32,
     pub brightness: f32,
     pub saturation: f32,
@@ -58,6 +60,7 @@ impl GlowSpec {
             segments: output.segments,
             mode: config.mode,
             opacity: config.opacity.unwrap_or(look.opacity),
+            black_transparent: look.black_transparent,
             spread: config.glow_spread.unwrap_or(look.glow_spread),
             brightness: config.brightness.unwrap_or(look.brightness),
             saturation: look.saturation,
@@ -223,11 +226,16 @@ fn glow_mesh(spec: &GlowSpec, rect: Rect, colors: &[Rgb]) -> Mesh {
 
     let mut mesh = Mesh::default();
     for &(along, color) in &rows {
+        let light = if spec.black_transparent {
+            light_alpha(color, BLACK_LO, BLACK_HI)
+        } else {
+            1.0
+        };
         for col in 0..FALLOFF_COLUMNS {
             let t = col as f32 / (FALLOFF_COLUMNS - 1) as f32;
             let (x_frac, weight) = falloff_point(t, spec.spread);
             let vertex_color = match spec.mode {
-                GlowMode::Overlay => to_color32(color, weight * spec.opacity),
+                GlowMode::Overlay => to_color32(color, weight * spec.opacity * light),
                 GlowMode::Dedicated => to_color32(color.map(|c| c * weight), 1.0),
             };
             mesh.colored_vertex(point(along, x_frac * reach), vertex_color);
@@ -260,6 +268,7 @@ mod tests {
             segments: SegmentLayout::FULL,
             mode,
             opacity: 1.0,
+            black_transparent: true,
             spread: 0.1,
             brightness: 1.0,
             saturation: 1.0,
@@ -316,6 +325,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Alpha of the vertex at the anchored edge (column 0, weight 1) of the first row.
+    fn edge_alpha(spec: &GlowSpec, color: Rgb) -> u8 {
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(100.0, 100.0));
+        glow_mesh(spec, rect, &[color]).vertices[0].color.a()
+    }
+
+    #[test]
+    fn overlay_black_is_transparent_and_light_is_opaque() {
+        let on = spec(Edge::Left, GlowMode::Overlay);
+        assert_eq!(edge_alpha(&on, [0.0; 3]), 0);
+        assert_eq!(edge_alpha(&on, [1.0; 3]), 255);
+    }
+
+    #[test]
+    fn overlay_without_the_option_keeps_black_opaque() {
+        let mut off = spec(Edge::Left, GlowMode::Overlay);
+        off.black_transparent = false;
+        assert_eq!(edge_alpha(&off, [0.0; 3]), 255);
+        off.opacity = 0.5;
+        assert_eq!(edge_alpha(&off, [0.0; 3]), 128);
+    }
+
+    #[test]
+    fn dedicated_is_always_opaque() {
+        let dedicated = spec(Edge::Left, GlowMode::Dedicated);
+        assert_eq!(edge_alpha(&dedicated, [0.0; 3]), 255);
+        assert_eq!(edge_alpha(&dedicated, [1.0; 3]), 255);
+    }
+
+    #[test]
+    fn changing_the_black_option_changes_the_spec() {
+        let mut window = GlowWindow::new(spec(Edge::Left, GlowMode::Overlay));
+        let mut other = spec(Edge::Left, GlowMode::Overlay);
+        assert!(!window.set_spec(other.clone()));
+        other.black_transparent = false;
+        assert!(window.set_spec(other));
     }
 
     #[test]

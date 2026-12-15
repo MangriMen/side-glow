@@ -155,6 +155,8 @@ pub struct LookConfig {
     /// Maximum opacity of overlay glows.
     #[serde(serialize_with = "pretty_f32::serialize")]
     pub opacity: f32,
+    /// Overlay glows are transparent where the captured color is black.
+    pub black_transparent: bool,
 }
 
 impl Default for LookConfig {
@@ -165,6 +167,7 @@ impl Default for LookConfig {
             smoothing_ms: 150.0,
             glow_spread: 0.08,
             opacity: 1.0,
+            black_transparent: true,
         }
     }
 }

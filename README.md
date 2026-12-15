@@ -35,6 +35,8 @@ Get-Content .\SideGlow.exe.sha256
   **Dedicated** (the monitor is only used as a light and fades into black).
 - Black bars: the capture zones can stay inside the picture of a letterboxed or pillarboxed
   video, with the bars found automatically or set by hand.
+- Black is transparent: Overlay glows fade out where the captured color is black, so dark
+  scenes and bars don't dim what is on the neighbouring monitor.
 - Global zone, depth and opacity settings, with per-output overrides.
 - Frame-rate independent smoothing, linear-light color averaging, dithered gradients.
 - Low overhead: only the edge zones are read back from the GPU, and nothing is redrawn
