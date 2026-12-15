@@ -8,17 +8,32 @@ pattern on the primary monitor, starts SideGlow, waits for it to settle and then
 samples its CPU time and 3D GPU engine utilization. Don't use the computer while it
 runs: anything else on screen changes what is being captured.
 
+A run takes Warmup + Seconds + about 4 s; the total is printed before the start.
+
 .EXAMPLE
 cargo build --release --examples
-./scripts/bench.ps1 -Builds @{ current = 'target/release/SideGlow.exe' }
+./scripts/bench.ps1 -Modes slow
 
 .EXAMPLE
 ./scripts/bench.ps1 -Builds ([ordered]@{ old = 'old/SideGlow.exe'; new = 'target/release/SideGlow.exe' }) -Rounds 2
+
+.EXAMPLE
+# Same build, different settings: a scenario is a pattern mode plus the config to run with
+# (a scenario without Config uses -Config). Only the scenarios matching -Only are run.
+./scripts/bench.ps1 -Scenarios ([ordered]@{
+    'bars off'  = @{ Mode = 'letterbox'; Config = 'bench/bars-off.toml' }
+    'bars glow' = @{ Mode = 'letterbox'; Config = 'bench/bars-glow.toml' }
+}) -Only 'bars glow'
 #>
 param(
     [System.Collections.IDictionary] $Builds = [ordered]@{ current = 'target/release/SideGlow.exe' },
     [string] $Pattern = 'target/release/examples/test_pattern.exe',
+    # Shorthand for scenarios that differ only in the pattern mode.
     [string[]] $Modes = @('static', 'slow', 'fast'),
+    # Overrides -Modes: name -> @{ Mode = <pattern mode>; Config = <toml path, optional> }.
+    [System.Collections.IDictionary] $Scenarios,
+    # Run only the scenarios (or modes) whose name matches one of these wildcards.
+    [string[]] $Only,
     [int] $Seconds = 12,
     [int] $Warmup = 5,
     [int] $Rounds = 1,
@@ -40,10 +55,10 @@ function Get-GpuAverage($samples, [int] $processId) {
     } | Measure-Object -Average).Average
 }
 
-function Measure-Run([string] $exe, [string] $mode) {
+function Measure-Run([string] $exe, [string] $mode, [string] $config) {
     $pattern = Start-Process -FilePath $Pattern -ArgumentList $mode -PassThru
     Start-Sleep -Seconds 2
-    $app = Start-Process -FilePath $exe -ArgumentList @('--config', "`"$Config`"") -PassThru
+    $app = Start-Process -FilePath $exe -ArgumentList @('--config', "`"$config`"") -PassThru
     try {
         Start-Sleep -Seconds $Warmup
         $proc = Get-Process -Id $app.Id
@@ -84,14 +99,32 @@ if (-not (Test-Path $Config)) {
     New-Item -ItemType File -Path $Config -Force | Out-Null
 }
 
+if (-not $Scenarios) {
+    $Scenarios = [ordered]@{}
+    foreach ($m in $Modes) { $Scenarios[$m] = @{ Mode = $m } }
+}
+$selected = [ordered]@{}
+foreach ($key in $Scenarios.Keys) {
+    if (-not $Only -or ($Only | Where-Object { $key -like $_ })) { $selected[$key] = $Scenarios[$key] }
+}
+if ($selected.Count -eq 0) { throw "no scenario matches -Only; have: $($Scenarios.Keys -join ', ')" }
+foreach ($s in $selected.Values) {
+    if ($s.Config -and -not (Test-Path $s.Config)) { throw "not found: $($s.Config)" }
+}
+$runs = $selected.Count * $Builds.Count * $Rounds
+$perRun = $Warmup + $Seconds + 4
+Write-Host ("{0} runs x ~{1} s = about {2:N1} min: {3}" -f $runs, $perRun, ($runs * $perRun / 60), ($selected.Keys -join ', '))
+
 $results = foreach ($round in 1..$Rounds) {
-    foreach ($mode in $Modes) {
+    foreach ($mode in $selected.Keys) {
         # Alternate the build order between rounds to spread out drift in background load.
         $names = @($Builds.Keys)
         if ($round % 2 -eq 0) { [array]::Reverse($names) }
         foreach ($name in $names) {
             Write-Host "round $round, $mode, $name..."
-            $run = Measure-Run $Builds[$name] $mode
+            $scenario = $selected[$mode]
+            $config = if ($scenario.Config) { $scenario.Config } else { $Config }
+            $run = Measure-Run $Builds[$name] $scenario.Mode $config
             [pscustomobject]@{
                 Build = $name; Mode = $mode; Round = $round
                 CpuPercent = $run.CpuPercent; GpuPercent = $run.GpuPercent

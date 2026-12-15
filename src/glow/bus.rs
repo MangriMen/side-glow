@@ -1,8 +1,8 @@
-use super::{Rgb, ZoneKey};
+use super::{Rgb, SourceId, ZoneKey};
 use crate::display::layout::Insets;
 use eframe::egui::{self, ViewportId};
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Changes smaller than this are not worth a repaint.
@@ -16,7 +16,9 @@ const CHANGE_EPSILON: f32 = 1.0 / 2048.0;
 pub struct ColorBus {
     ctx: egui::Context,
     slots: Mutex<HashMap<ZoneKey, Arc<[Rgb]>>>,
-    bars: Mutex<HashMap<isize, SourceBars>>,
+    bars: Mutex<HashMap<SourceId, SourceBars>>,
+    /// Sources whose bars glow window exists: only the colors of these wake the UI.
+    bars_readers: Mutex<HashSet<SourceId>>,
 }
 
 /// The black bars a capture session is using, in the pixels of its frame.
@@ -32,33 +34,39 @@ impl ColorBus {
             ctx,
             slots: Mutex::default(),
             bars: Mutex::default(),
+            bars_readers: Mutex::default(),
         }
     }
 
-    /// Publishes the bars used for the source monitor `source` (its handle); wakes root
-    /// only when they changed, so the zone previews can follow them.
-    pub fn publish_bars(&self, source: isize, bars: SourceBars) {
+    /// Publishes the bars used for the source monitor `source`; wakes root only when they
+    /// changed, so the zone previews and the bars glow can follow them.
+    pub fn publish_bars(&self, source: SourceId, bars: SourceBars) {
         if self.bars.lock().insert(source, bars) != Some(bars) {
             self.ctx.request_repaint_of(ViewportId::ROOT);
         }
     }
 
-    pub fn bars(&self, source: isize) -> Option<SourceBars> {
+    pub fn bars(&self, source: SourceId) -> Option<SourceBars> {
         self.bars.lock().get(&source).copied()
     }
 
     /// Drops the bars of sources that no longer have a capture.
-    pub fn retain_bars(&self, mut keep: impl FnMut(isize) -> bool) {
+    pub fn retain_bars(&self, mut keep: impl FnMut(SourceId) -> bool) {
         self.bars.lock().retain(|source, _| keep(*source));
     }
 
+    /// Sets the sources whose bars glow window is alive (shown, or about to be). Call it
+    /// before showing the windows of a pass.
+    pub fn set_bars_readers(&self, sources: impl IntoIterator<Item = SourceId>) {
+        *self.bars_readers.lock() = sources.into_iter().collect();
+    }
+
     /// A late frame, one in flight or a session still being stopped can put colors of a zone
-    /// back after `retain` dropped them; the next pass removes them again, unless the key is
-    /// still in use: the colors of `Bars` are keyed by the monitor handle, which Windows
-    /// reuses, so after a display change they can be the old monitor's until its next frame.
-    /// The bars glow (which draws them) must take that into account.
-    /// While nothing draws them, publishing `Bars` does not wake the UI; when something
-    /// does, this must change.
+    /// back after `retain` dropped them; the next pass removes them again. The colors of
+    /// `Bars` are keyed by the identity of the session's monitor, so a stale write lands on a
+    /// key nothing reads.
+    /// Colors of `Bars` wake the UI only for a source that has a bars glow window: a wake-up
+    /// redraws every glow window.
     pub fn publish(&self, key: ZoneKey, colors: Vec<Rgb>) {
         {
             let mut slots = self.slots.lock();
@@ -70,8 +78,9 @@ impl ColorBus {
             }
             slots.insert(key, colors.into());
         }
-        // Nothing draws the colors of the bars yet, and a wake-up redraws every glow window.
-        if matches!(key, ZoneKey::Bars(..)) {
+        if let ZoneKey::Bars(source, _) = key
+            && !self.bars_readers.lock().contains(&source)
+        {
             return;
         }
         // Not `request_repaint_of(glow_viewport_id(key))` as well: for a window that doesn't
@@ -134,23 +143,60 @@ mod tests {
     #[test]
     fn bars_are_kept_per_source_and_dropped_with_it() {
         let bus = ColorBus::new(egui::Context::default());
-        assert!(bus.bars(1).is_none());
+        let (one, two) = (SourceId::test(1), SourceId::test(2));
+        assert!(bus.bars(one).is_none());
         let bars = SourceBars {
             insets: Insets::symmetric(100, 0),
             frame: (1920, 1080),
         };
-        bus.publish_bars(1, bars);
-        bus.publish_bars(1, bars);
+        bus.publish_bars(one, bars);
+        bus.publish_bars(one, bars);
         bus.publish_bars(
-            2,
+            two,
             SourceBars {
                 frame: (10, 10),
                 ..bars
             },
         );
-        assert_eq!(bus.bars(1), Some(bars));
-        bus.retain_bars(|source| source == 2);
-        assert!(bus.bars(1).is_none() && bus.bars(2).is_some());
+        assert_eq!(bus.bars(one), Some(bars));
+        bus.retain_bars(|source| source == two);
+        assert!(bus.bars(one).is_none() && bus.bars(two).is_some());
+    }
+
+    #[test]
+    fn colors_of_the_bars_wake_the_ui_only_for_a_source_with_a_window() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let ctx = egui::Context::default();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&wakes);
+        ctx.set_request_repaint_callback(move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        let bus = ColorBus::new(ctx);
+        let (shown, hidden) = (SourceId::test(1), SourceId::test(2));
+        bus.set_bars_readers([shown]);
+
+        bus.publish(ZoneKey::Bars(hidden, Edge::Left), vec![[0.5; 3]]);
+        assert_eq!(wakes.load(Ordering::Relaxed), 0);
+        // Stored all the same: the window reads it once it exists.
+        assert!(bus.latest(ZoneKey::Bars(hidden, Edge::Left)).is_some());
+
+        bus.publish(ZoneKey::Bars(shown, Edge::Left), vec![[0.5; 3]]);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn the_colors_of_an_output_always_wake_the_ui() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let ctx = egui::Context::default();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&wakes);
+        ctx.set_request_repaint_callback(move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        let bus = ColorBus::new(ctx);
+        bus.publish(ZoneKey::Output(OutputKey(3)), vec![[0.5; 3]]);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
     }
 
     #[test]
@@ -168,17 +214,18 @@ mod tests {
     fn keys_of_outputs_and_bars_never_collide() {
         let bus = ColorBus::new(egui::Context::default());
         let output = ZoneKey::Output(OutputKey(1));
-        let left = ZoneKey::Bars(1, Edge::Left);
+        let source = SourceId::test(1);
+        let left = ZoneKey::Bars(source, Edge::Left);
         bus.publish(output, vec![[0.1; 3]]);
         bus.publish(left, vec![[0.2; 3]]);
-        bus.publish(ZoneKey::Bars(1, Edge::Right), vec![[0.3; 3]]);
+        bus.publish(ZoneKey::Bars(source, Edge::Right), vec![[0.3; 3]]);
         assert_eq!(bus.latest(output).unwrap()[0], [0.1; 3]);
         assert_eq!(bus.latest(left).unwrap()[0], [0.2; 3]);
 
         // Bars of a source go with it, the output stays.
-        bus.retain(|key| !matches!(key, ZoneKey::Bars(1, _)));
+        bus.retain(|key| !matches!(key, ZoneKey::Bars(s, _) if s == source));
         assert!(bus.latest(left).is_none());
-        assert!(bus.latest(ZoneKey::Bars(1, Edge::Right)).is_none());
+        assert!(bus.latest(ZoneKey::Bars(source, Edge::Right)).is_none());
         assert!(bus.latest(output).is_some());
     }
 }

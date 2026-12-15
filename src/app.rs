@@ -5,8 +5,9 @@ use crate::config::{Config, MonitorId, OutputKey};
 use crate::display::layout::{self, ResolvedOutput, preview_insets};
 use crate::display::{self, MonitorInfo};
 use crate::glow::bus::ColorBus;
-use crate::glow::{ZoneKey, glow_viewport_id};
+use crate::glow::{SourceId, ZoneKey, glow_viewport_id};
 use crate::instance::Primary;
+use crate::ui::bars_glow::BarsGlows;
 use crate::ui::glow_window::{GlowSpec, GlowWindow};
 use crate::ui::hover::HoverWatcher;
 use crate::ui::overlay::{OverlayKind, set_hide_from_capture};
@@ -40,6 +41,7 @@ pub struct SideGlowApp {
     glows: HashMap<OutputKey, GlowWindow>,
     /// Where the cursor is, for the glows that fade under it.
     hover: HoverWatcher,
+    bars_glows: BarsGlows,
     /// Keyed by the handle of the source monitor.
     previews: HashMap<isize, ZonePreview>,
     tray: Tray,
@@ -95,6 +97,7 @@ impl SideGlowApp {
                 let ctx = ctx.clone();
                 move || ctx.request_repaint_of(ViewportId::ROOT)
             }),
+            bars_glows: BarsGlows::default(),
             previews: HashMap::new(),
             tray,
             show_settings: false,
@@ -221,15 +224,16 @@ impl SideGlowApp {
             layout::bars_sources(&self.config, &self.monitors, active)
         };
         add_bars_zones(&mut plans, &bars_sources, capture);
-        let wake = self.capture.sync(&plans);
+        let mut wake = self.capture.sync(&plans);
+        let bars_ids: Vec<SourceId> = bars_sources.iter().map(SourceId::of).collect();
+        let active_sources: Vec<SourceId> =
+            active.iter().map(|o| SourceId::of(&o.source)).collect();
         self.bus.retain(|key| match key {
             ZoneKey::Output(key) => active.iter().any(|o| o.key == key),
-            ZoneKey::Bars(source, _) => bars_sources.iter().any(|m| m.handle == source),
+            ZoneKey::Bars(source, _) => bars_ids.contains(&source),
         });
-        self.bus.retain_bars(|source| {
-            active.iter().any(|o| o.source.handle == source)
-                || bars_sources.iter().any(|m| m.handle == source)
-        });
+        self.bus
+            .retain_bars(|source| active_sources.contains(&source) || bars_ids.contains(&source));
 
         // Overlays apply the setting in their own pass, so they need waking when it changes.
         if set_hide_from_capture(OverlayKind::Glow, self.config.hide_from_capture) {
@@ -252,14 +256,18 @@ impl SideGlowApp {
             .iter()
             .map(|o| GlowSpec::new(o, &self.config.look, self.config.capture.target_fps))
             .collect();
+        let bars_plan = self.bars_glows.plan(&self.bus, &self.config, &bars_sources);
+        wake = [wake, bars_plan.wake].into_iter().flatten().min();
         // Before the windows are shown, so a new one starts in the right state.
-        let watched: Vec<_> = specs
+        let mut watched: Vec<_> = specs
             .iter()
             .filter(|s| s.fade_on_hover)
             .map(|s| (s.key.0, s.rect))
             .collect();
+        watched.extend(bars_plan.hover_targets(&self.bus));
         self.hover.set_targets(&watched);
         let reader = self.hover.reader();
+        self.bars_glows.show(ctx, &self.bus, bars_plan, &reader);
         for spec in specs {
             let key = spec.key;
             let window = match self.glows.remove(&key) {
@@ -290,7 +298,10 @@ impl SideGlowApp {
                 }
             }
             for (handle, group) in by_source {
-                let reported = self.bus.bars(handle).map(|b| (b.insets, b.frame));
+                let reported = self
+                    .bus
+                    .bars(SourceId::of(&group[0].source))
+                    .map(|b| (b.insets, b.frame));
                 let insets = preview_insets(group[0], reported);
                 let Some(spec) = PreviewSpec::new(&group, insets) else {
                     continue;
