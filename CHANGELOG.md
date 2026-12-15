@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `test_pattern` window stays on top of the taskbar. The taskbar showed in the capture
+  below the bottom bar, so Auto found no bars there (the sides differed) unless the zone
+  preview was on. The Black bars help now mentions a taskbar at the edge of the screen.
 - The glow and zone windows were opaque (black or white rectangles instead of a transparent
   layer); they are now really transparent and have no shadow.
 - The settings window flashed white when the glow was resumed after a pause.
