@@ -1,4 +1,4 @@
-use super::{Rgb, glow_viewport_id};
+use super::Rgb;
 use crate::config::OutputKey;
 use crate::display::layout::Insets;
 use eframe::egui::{self, ViewportId};
@@ -64,7 +64,10 @@ impl ColorBus {
             }
             slots.insert(key, colors.into());
         }
-        self.ctx.request_repaint_of(glow_viewport_id(key));
+        // Not `request_repaint_of(glow_viewport_id(key))` as well: for a window that doesn't
+        // exist (yet, or any more) egui makes an empty viewport, and eframe then creates it
+        // with the wrong builder and recreates it, which drops the surfaces of every window
+        // (the settings window flashed white). Root's pass redraws the glow windows anyway.
         self.ctx.request_repaint_of(ViewportId::ROOT);
     }
 
