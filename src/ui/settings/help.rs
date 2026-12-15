@@ -17,7 +17,8 @@ pub const BLACK_BARS: &str = "Black bars around the picture, like the ones of a 
     monitors glow with its colors instead of black.\n\
     Off: the whole screen is the picture.\n\
     Auto: the bars are found by looking at a few lines of the screen. Bars that are not the \
-    same on both sides (subtitles, a player's controls) are not taken for bars, and a change \
+    same on both sides (subtitles, a player's controls, a taskbar at the edge of the screen) \
+    are not taken for bars, and a change \
     takes about a second. It is only checked while the screen changes, so a paused video is \
     not re-checked until something moves.\n\
     Manual: you set the bars.\n\
