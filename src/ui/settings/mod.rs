@@ -1,5 +1,6 @@
 //! The settings window shown in the root viewport.
 
+mod bars_preview;
 mod help;
 mod monitor_map;
 mod outputs;
@@ -7,14 +8,14 @@ mod widgets;
 
 use crate::capture::SessionStatus;
 use crate::config::{
-    BARS_MANUAL_RANGE, BARS_MIN_SIZE_RANGE, BARS_THRESHOLD_RANGE, BRIGHTNESS_RANGE,
-    BlackBarsConfig, BlackBarsMode, CaptureConfig, Config, FPS_RANGE, GLOW_SPREAD_RANGE,
-    LookConfig, OPACITY_RANGE, SATURATION_RANGE, SEGMENTS_RANGE, SMOOTHING_RANGE, STRIDE_RANGE,
-    ZONE_DEPTH_RANGE,
+    BARS_MANUAL_RANGE, BARS_MIN_SIZE_RANGE, BARS_THRESHOLD_RANGE, BRIGHTNESS_RANGE, BlackBarsMode,
+    CaptureConfig, Config, FPS_RANGE, GLOW_SPREAD_RANGE, LookConfig, OPACITY_RANGE,
+    SATURATION_RANGE, SEGMENTS_RANGE, SMOOTHING_RANGE, STRIDE_RANGE, ZONE_DEPTH_RANGE,
 };
 use crate::display::MonitorInfo;
-use crate::display::layout::ResolvedOutput;
+use crate::display::layout::{Insets, ResolvedOutput, source_insets, source_monitors};
 use crate::glow::bus::ColorBus;
+use bars_preview::{SourceScheme, bars_preview};
 use eframe::egui::{self, Color32, Sense};
 use monitor_map::monitor_map;
 use outputs::outputs_section;
@@ -78,6 +79,12 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
         egui::CollapsingHeader::new("Capture")
             .default_open(true)
             .show(ui, |ui| capture_section(ui, &mut view.config.capture));
+
+        egui::CollapsingHeader::new("Black bars")
+            .default_open(true)
+            .show(ui, |ui| {
+                black_bars_section(ui, view.config, view.monitors, view.bus);
+            });
 
         egui::CollapsingHeader::new(format!("Outputs ({})", view.config.outputs.len()))
             .default_open(true)
@@ -217,10 +224,28 @@ fn capture_section(ui: &mut egui::Ui, capture: &mut CaptureConfig) {
         "Sample every Nth pixel",
         help::STRIDE,
     );
-    black_bars_section(ui, &mut capture.black_bars);
 }
 
-fn black_bars_section(ui: &mut egui::Ui, bars: &mut BlackBarsConfig) {
+fn black_bars_section(
+    ui: &mut egui::Ui,
+    config: &mut Config,
+    monitors: &[MonitorInfo],
+    bus: &ColorBus,
+) {
+    let schemes: Vec<SourceScheme> = source_monitors(config, monitors)
+        .into_iter()
+        .map(|m| {
+            let size = (m.rect.width().max(0) as u32, m.rect.height().max(0) as u32);
+            let reported = bus.bars(m.handle).map(|b| (b.insets, b.frame));
+            SourceScheme {
+                name: m.id.display_name().to_owned(),
+                size,
+                insets: source_insets(&config.capture.black_bars, size, reported),
+                reported: reported.is_some(),
+            }
+        })
+        .collect();
+    let bars = &mut config.capture.black_bars;
     combo(
         ui,
         "black-bars-mode",
@@ -230,14 +255,38 @@ fn black_bars_section(ui: &mut egui::Ui, bars: &mut BlackBarsConfig) {
         &BlackBarsMode::ALL,
         BlackBarsMode::label,
     );
+    if bars.mode != BlackBarsMode::Off {
+        bars_preview(ui, bars, &schemes);
+    }
     match bars.mode {
         BlackBarsMode::Off => {}
         BlackBarsMode::Auto => {
-            ui.add(
-                egui::Slider::new(&mut bars.threshold, BARS_THRESHOLD_RANGE)
-                    .text("Black up to brightness"),
-            )
-            .on_hover_text(help::BARS_THRESHOLD);
+            let found = schemes.iter().find(|s| s.insets != Insets::default());
+            if let Some(s) = found
+                && ui
+                    .button("Use as manual")
+                    .on_hover_text(help::BARS_USE_AS_MANUAL)
+                    .clicked()
+            {
+                bars.manual = s.insets.to_manual(s.size.0, s.size.1);
+                bars.mode = BlackBarsMode::Manual;
+            }
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::Slider::new(&mut bars.threshold, BARS_THRESHOLD_RANGE)
+                        .text("Black up to brightness"),
+                )
+                .on_hover_text(help::BARS_THRESHOLD);
+                let level = bars.threshold.min(255) as u8;
+                let (swatch, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+                ui.painter().rect(
+                    swatch,
+                    2.0,
+                    Color32::from_gray(level),
+                    ui.visuals().widgets.noninteractive.bg_stroke,
+                    egui::StrokeKind::Inside,
+                );
+            });
             ui.add(
                 egui::Slider::new(&mut bars.min_size_pct, BARS_MIN_SIZE_RANGE)
                     .text("Smallest bar")

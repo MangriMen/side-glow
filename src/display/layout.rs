@@ -4,7 +4,8 @@
 use super::{MonitorInfo, PxRect};
 use crate::config::bars::ManualBars;
 use crate::config::{
-    BlackBarsConfig, BlackBarsMode, Config, Edge, OutputConfig, OutputKey, SegmentMapping,
+    BARS_MANUAL_RANGE, BlackBarsConfig, BlackBarsMode, Config, Edge, OutputConfig, OutputKey,
+    SegmentMapping,
 };
 use std::collections::HashSet;
 
@@ -226,6 +227,23 @@ impl Insets {
     }
 }
 
+impl Insets {
+    /// These bars in percent of a `width`×`height` frame, rounded to 0.1 and limited to the
+    /// manual range.
+    pub fn to_manual(self, width: u32, height: u32) -> ManualBars {
+        let pct = |px: u32, size: u32| {
+            let value = (f64::from(px) / f64::from(size.max(1)) * 1000.0).round() / 10.0;
+            (value as f32).clamp(*BARS_MANUAL_RANGE.start(), *BARS_MANUAL_RANGE.end())
+        };
+        ManualBars {
+            top: pct(self.top, height),
+            bottom: pct(self.bottom, height),
+            left: pct(self.left, width),
+            right: pct(self.right, width),
+        }
+    }
+}
+
 /// The largest bar on one side of an axis of `size` pixels: two of them leave a fifth.
 pub fn max_inset(size: u32) -> u32 {
     size * 2 / 5
@@ -268,9 +286,9 @@ pub fn project_onto_content(fraction: f32, len: u32, start: u32, content_len: u3
 
 /// The bars known without a capture: only manual ones, as the detected bars live in the
 /// capture session.
-pub fn static_insets(output: &ResolvedOutput, width: u32, height: u32) -> Insets {
-    match output.bars.mode {
-        BlackBarsMode::Manual => Insets::from_manual(width, height, &output.bars.manual),
+pub fn static_insets(bars: &BlackBarsConfig, width: u32, height: u32) -> Insets {
+    match bars.mode {
+        BlackBarsMode::Manual => Insets::from_manual(width, height, &bars.manual),
         BlackBarsMode::Off | BlackBarsMode::Auto => Insets::default(),
     }
 }
@@ -283,9 +301,18 @@ pub fn static_insets(output: &ResolvedOutput, width: u32, height: u32) -> Insets
 pub fn preview_insets(output: &ResolvedOutput, reported: Option<(Insets, (u32, u32))>) -> Insets {
     let src = &output.source.rect;
     let (width, height) = (src.width().max(0) as u32, src.height().max(0) as u32);
-    let reported = reported.filter(|_| output.bars.mode == BlackBarsMode::Auto);
+    source_insets(&output.bars, (width, height), reported)
+}
+
+/// `preview_insets` for a monitor of `size` pixels and the bar settings `bars`.
+pub fn source_insets(
+    bars: &BlackBarsConfig,
+    (width, height): (u32, u32),
+    reported: Option<(Insets, (u32, u32))>,
+) -> Insets {
+    let reported = reported.filter(|_| bars.mode == BlackBarsMode::Auto);
     let Some((insets, (frame_w, frame_h))) = reported else {
-        return static_insets(output, width, height);
+        return static_insets(bars, width, height);
     };
     if (frame_w, frame_h) == (width, height) || frame_w == 0 || frame_h == 0 {
         return insets;
@@ -622,6 +649,17 @@ mod tests {
                 right: 480
             }
         );
+    }
+
+    #[test]
+    fn found_bars_become_manual_percent() {
+        let found = Insets::symmetric(140, 0);
+        let manual = found.to_manual(2560, 1080);
+        assert_eq!((manual.top, manual.bottom), (13.0, 13.0));
+        assert_eq!((manual.left, manual.right), (0.0, 0.0));
+        // Whatever the bars are, the result stays in the range the sliders accept.
+        let huge = Insets::symmetric(5000, 5000).to_manual(100, 100);
+        assert_eq!((huge.top, huge.left), (40.0, 40.0));
     }
 
     #[test]
