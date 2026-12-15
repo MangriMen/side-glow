@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the segments of the glow that face a bar are easy to tell. With "Black bars" Off they are
   black, with Auto they take the colors at the edge of the picture. It cycles through
   letterbox, full screen and pillarbox; keys 1, 2, 3 stay on a stage and C goes on cycling.
+- The `test_pattern` example loads the system fonts, so the text in the middle of its window is
+  visible (it was drawn without any glyphs before).
 - The help of "Black bars" says that only the segments of a glow facing a bar are affected.
 - "Hide capture zones from screenshots" setting (on by default), separate from the one for the glow.
 - Only one SideGlow runs at a time; starting it again opens the settings of the running one.
