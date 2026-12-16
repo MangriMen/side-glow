@@ -13,8 +13,9 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GWL_EXSTYLE, GetWindowDisplayAffinity, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowDisplayAffinity,
-    SetWindowLongPtrW, SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_NOACTIVATE,
+    GetWindowThreadProcessId, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    WS_EX_NOACTIVATE,
 };
 use windows::core::HSTRING;
 
@@ -113,6 +114,8 @@ pub struct OverlayState {
     suspended: bool,
     /// Set by `FrameProbe` when the window's first frame is being rendered.
     rendered: Arc<AtomicBool>,
+    /// The window is to be put above the other topmost windows (see `raise_to_top`).
+    raise: bool,
 }
 
 /// A paint callback that only records that the frame it belongs to is being rendered.
@@ -186,6 +189,13 @@ impl OverlayState {
         self.suspended = suspended;
     }
 
+    /// Puts the window above the other topmost windows at the next pass that finds it. Among
+    /// those the order is the one of creation (showing a window does not change it), so a layer
+    /// that must stay visible over a later one asks for this.
+    pub fn raise_to_top(&mut self) {
+        self.raise = true;
+    }
+
     /// Called from inside the window's own viewport pass.
     ///
     /// egui positions are in points of the window's current monitor, which is ambiguous
@@ -253,6 +263,23 @@ impl OverlayState {
                 }
             }
             self.excluded = self.hidden == Some(true);
+            if self.raise {
+                let raised = unsafe {
+                    SetWindowPos(
+                        HWND(hwnd as *mut std::ffi::c_void),
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    )
+                };
+                match raised {
+                    Ok(()) => self.raise = false,
+                    Err(err) => log::warn!("cannot raise '{title}': {err}"),
+                }
+            }
             // A click-through toggle is applied after this pass, and it clears the bit; one
             // more pass puts it back.
             let changed =

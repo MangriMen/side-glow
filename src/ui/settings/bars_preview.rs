@@ -2,6 +2,7 @@
 
 use crate::config::{BlackBarsConfig, BlackBarsMode, Cutout};
 use crate::display::layout::{Insets, content_rect};
+use crate::ui::geometry::cutout_in_window;
 use eframe::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke};
 
 /// Tallest scheme, in points.
@@ -153,13 +154,7 @@ fn drag_cutout(kind: DragKind, delta: egui::Vec2, origin: Cutout, frame: Rect) -
 
 /// The cutout as a rectangle of the scheme.
 fn cutout_rect(cutout: Cutout, frame: Rect) -> Rect {
-    let at = |x: f32, y: f32| {
-        Pos2::new(
-            frame.left() + x / 100.0 * frame.width(),
-            frame.top() + y / 100.0 * frame.height(),
-        )
-    };
-    Rect::from_min_max(at(cutout.x0, cutout.y0), at(cutout.x1, cutout.y1))
+    cutout_in_window(frame, cutout)
 }
 
 /// Draws the cutout on the scheme and lets a drag draw, move or resize it.

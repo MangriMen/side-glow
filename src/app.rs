@@ -2,7 +2,7 @@ use crate::autostart;
 use crate::capture::{CaptureService, add_bars_zones, plan_sources};
 use crate::config::store::ConfigStore;
 use crate::config::{Config, MonitorId, OutputKey};
-use crate::display::layout::{self, ResolvedOutput, preview_insets};
+use crate::display::layout::{self, ResolvedOutput, source_insets};
 use crate::display::{self, MonitorInfo};
 use crate::glow::bus::ColorBus;
 use crate::glow::{SourceId, ZoneKey, glow_viewport_id};
@@ -42,8 +42,7 @@ pub struct SideGlowApp {
     /// Where the cursor is, for the glows that fade under it.
     hover: HoverWatcher,
     bars_glows: BarsGlows,
-    /// Keyed by the handle of the source monitor.
-    previews: HashMap<isize, ZonePreview>,
+    previews: HashMap<SourceId, ZonePreview>,
     tray: Tray,
     show_settings: bool,
     /// The settings were asked for again and should come to the front.
@@ -285,28 +284,21 @@ impl SideGlowApp {
         self.glows = glows;
 
         // One preview layer per source monitor, whatever the number of its outputs.
+        // A monitor captured only for the glow on its bars has one too. What exists depends on
+        // the settings only, not on what the capture found: a window can be created only in
+        // a pass of this kind.
         let mut previews = HashMap::new();
         if self.config.show_zone_preview {
-            let mut by_source: Vec<(isize, Vec<&ResolvedOutput>)> = Vec::new();
-            for output in active {
-                match by_source
-                    .iter_mut()
-                    .find(|(handle, _)| *handle == output.source.handle)
-                {
-                    Some((_, group)) => group.push(output),
-                    None => by_source.push((output.source.handle, vec![output])),
-                }
-            }
-            for (handle, group) in by_source {
-                let reported = self
-                    .bus
-                    .bars(SourceId::of(&group[0].source))
-                    .map(|b| (b.insets, b.frame));
-                let insets = preview_insets(group[0], reported);
-                let Some(spec) = PreviewSpec::new(&group, insets) else {
-                    continue;
-                };
-                let preview = match self.previews.remove(&handle) {
+            for group in layout::preview_groups(active, &bars_sources) {
+                let id = SourceId::of(group.source);
+                let size = (
+                    group.source.rect.width().max(0) as u32,
+                    group.source.rect.height().max(0) as u32,
+                );
+                let reported = self.bus.bars(id).map(|b| (b.insets, b.frame));
+                let insets = source_insets(&self.config.capture.black_bars, size, reported);
+                let spec = PreviewSpec::new(&group, insets, &self.config);
+                let preview = match self.previews.remove(&id) {
                     Some(mut preview) => {
                         if preview.set_spec(spec) {
                             preview.request_repaint(ctx);
@@ -316,7 +308,7 @@ impl SideGlowApp {
                     None => ZonePreview::new(spec),
                 };
                 preview.show(ctx);
-                previews.insert(handle, preview);
+                previews.insert(id, preview);
             }
         }
         self.previews = previews;

@@ -1,69 +1,165 @@
-//! A transparent, click-through layer over a source monitor that shows what is captured:
-//! the capture zones, the black bars in use and their sizes in pixels.
+//! A transparent, click-through layer over a source monitor that shows what is sampled:
+//! the areas for the glows of the outputs, the four edges of the picture for the glow on the
+//! bars (and where that glow lies), the black bars in use and their sizes in pixels.
 
+use super::geometry::{cutout_in_window, rect_in_window};
 use super::overlay::{OverlayKind, OverlayState, overlay_builder};
-use crate::config::BlackBarsMode;
+use crate::config::{BlackBarsMode, CaptureConfig, Config, Cutout, Edge};
 use crate::display::PxRect;
-use crate::display::layout::{Insets, ResolvedOutput, content_rect, zone_rect};
+use crate::display::layout::{
+    Insets, PreviewGroup, bar_rects, capture_zone_in, content_rect, zone_rect,
+};
+use crate::glow::SourceId;
 use eframe::egui::{
-    self, Color32, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, ViewportId, vec2,
+    self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, ViewportId, pos2, vec2,
 };
 use parking_lot::Mutex;
 use std::sync::Arc;
 
+/// Areas sampled for the glow of an output.
 const ZONE_COLOR: Color32 = Color32::from_rgb(255, 70, 70);
 const CONTENT_COLOR: Color32 = Color32::from_rgb(0, 220, 255);
+/// The edges of the picture sampled for the glow on the bars, and where that glow lies.
+const SAMPLING_COLOR: Color32 = Color32::from_rgb(255, 190, 40);
+const CUTOUT_COLOR: Color32 = Color32::from_rgb(235, 235, 235);
 /// Bars thinner than this (in pixels) get no label: it wouldn't fit.
 const MIN_LABELED_BAR: i32 = 14;
+/// Distance between the lines that hatch the glow on a bar, in points.
+const HATCH_SPACING: f32 = 12.0;
 
-/// One capture zone, in virtual desktop pixels.
+/// One sampled area, in pixels of the source monitor (its top left is the origin).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ZoneSpec {
     pub rect: PxRect,
     pub segments: u32,
-    /// The segments follow the y axis (left and right edges) rather than x.
-    pub along_y: bool,
+    /// The edge of the picture it lies along; the segments follow the y axis on the left and
+    /// right ones, x on the others.
+    pub edge: Edge,
+}
+
+/// What belongs to the glow on the bars of a source monitor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sampling {
+    /// The four edges of the picture, as `add_bars_zones` samples them.
+    pub zones: Vec<ZoneSpec>,
+    /// Whether the marks in the bars (the bars themselves and the cutout) are drawn. They are
+    /// only while the layer is kept out of the capture: Auto would see them in the bars, and
+    /// lose the bars.
+    pub in_bars: bool,
+    /// The bars with the glow, in pixels of the monitor; empty unless `in_bars`.
+    pub bars: Vec<PxRect>,
+    /// The area kept free of the glow; `None` when that is off or `!in_bars`.
+    pub cutout: Option<Cutout>,
+}
+
+/// `cutout`: the normalized cutout when it is on. `in_bars`: see `Sampling::in_bars`.
+pub fn bars_sampling(
+    size: (u32, u32),
+    insets: Insets,
+    capture: &CaptureConfig,
+    cutout: Option<Cutout>,
+    in_bars: bool,
+) -> Sampling {
+    let content = content_rect(size.0, size.1, insets);
+    let zones = Edge::ALL
+        .into_iter()
+        .map(|edge| {
+            let (x0, y0, x1, y1) = capture_zone_in(content, edge, capture.zone_depth_px);
+            ZoneSpec {
+                rect: PxRect {
+                    left: x0 as i32,
+                    top: y0 as i32,
+                    right: x1 as i32,
+                    bottom: y1 as i32,
+                },
+                segments: capture.segments,
+                edge,
+            }
+        })
+        .collect();
+    Sampling {
+        zones,
+        in_bars,
+        bars: if in_bars {
+            bar_rects(size, insets).iter().map(|b| b.rect).collect()
+        } else {
+            Vec::new()
+        },
+        cutout: cutout.filter(|_| in_bars),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewSpec {
-    /// Handle of the source monitor.
-    pub source: isize,
+    pub source: SourceId,
     pub title: String,
-    /// The whole source monitor.
+    /// The whole source monitor, in desktop pixels.
     pub rect: PxRect,
     pub scale: f32,
-    /// The black bars the capture uses, see `preview_insets`.
+    /// The black bars the capture uses, see `source_insets`.
     pub insets: Insets,
     pub mode: BlackBarsMode,
+    /// The areas sampled for the outputs.
     pub zones: Vec<ZoneSpec>,
+    /// Only for a monitor with the glow on its bars.
+    pub sampling: Option<Sampling>,
 }
 
 impl PreviewSpec {
-    /// `outputs` all have the same source monitor and so the same black bars; `insets` is
-    /// what `preview_insets` says for it.
-    pub fn new(outputs: &[&ResolvedOutput], insets: Insets) -> Option<Self> {
-        let first = outputs.first()?;
-        Some(Self {
-            source: first.source.handle,
-            title: format!("SideGlow zone {:016x}", first.source.handle),
-            rect: first.source.rect,
-            scale: first.source.scale,
+    /// `insets`: what `source_insets` says for the monitor.
+    pub fn new(group: &PreviewGroup, insets: Insets, config: &Config) -> Self {
+        let src = group.source.rect;
+        let size = (src.width().max(0) as u32, src.height().max(0) as u32);
+        let sampling = group.bars_glow.then(|| {
+            bars_sampling(
+                size,
+                insets,
+                &config.capture,
+                config
+                    .bars_glow
+                    .cutout_enabled
+                    .then(|| config.bars_glow.cutout.normalized()),
+                config.hide_preview_from_capture,
+            )
+        });
+        let source = SourceId::of(group.source);
+        Self {
+            source,
+            title: format!("SideGlow zone {:016x}", source.raw()),
+            rect: src,
+            scale: group.source.scale,
             insets,
-            mode: first.bars.mode,
-            zones: outputs
+            mode: config.capture.black_bars.mode,
+            zones: group
+                .outputs
                 .iter()
-                .map(|output| ZoneSpec {
-                    rect: zone_rect(output, insets),
-                    segments: output.segment_count,
-                    along_y: output.config.source_edge.is_vertical(),
+                .map(|output| {
+                    let zone = zone_rect(output, insets);
+                    ZoneSpec {
+                        rect: PxRect {
+                            left: zone.left - src.left,
+                            top: zone.top - src.top,
+                            right: zone.right - src.left,
+                            bottom: zone.bottom - src.top,
+                        },
+                        segments: output.segment_count,
+                        edge: output.config.source_edge,
+                    }
                 })
                 .collect(),
-        })
+            sampling,
+        }
+    }
+
+    fn size(&self) -> (u32, u32) {
+        (
+            self.rect.width().max(0) as u32,
+            self.rect.height().max(0) as u32,
+        )
     }
 
     fn viewport_id(&self) -> ViewportId {
-        ViewportId::from_hash_of(("sideglow-zone", self.source))
+        ViewportId::from_hash_of(("sideglow-zone", self.source.raw()))
     }
 }
 
@@ -74,17 +170,22 @@ pub struct ZonePreview {
 
 impl ZonePreview {
     pub fn new(spec: PreviewSpec) -> Self {
-        Self {
+        let preview = Self {
             spec: Arc::new(spec),
             state: Arc::default(),
-        }
+        };
+        preview.state.lock().raise_to_top();
+        preview
     }
 
+    /// A changed layer is put back above the other overlays: a window made after this one
+    /// (the glow on the bars) would be over it, and the marks in the bars would be hidden.
     pub fn set_spec(&mut self, spec: PreviewSpec) -> bool {
         if *self.spec == spec {
             return false;
         }
         self.spec = Arc::new(spec);
+        self.state.lock().raise_to_top();
         true
     }
 
@@ -114,22 +215,23 @@ impl ZonePreview {
 fn paint(ui: &egui::Ui, spec: &PreviewSpec) {
     let painter = ui.painter();
     let monitor = ui.max_rect();
-    let k = 1.0 / ui.ctx().pixels_per_point();
-    // A rectangle in monitor-local pixels, as points in this window.
-    let to_pt = |(x0, y0, x1, y1): (i32, i32, i32, i32)| {
-        Rect::from_min_max(
-            monitor.min + vec2(x0 as f32 * k, y0 as f32 * k),
-            monitor.min + vec2(x1 as f32 * k, y1 as f32 * k),
-        )
-    };
-    let (width, height) = (spec.rect.width(), spec.rect.height());
-    let (cx0, cy0, cx1, cy1) = content_rect(width.max(0) as u32, height.max(0) as u32, spec.insets);
+    let size = spec.size();
+    // Pixels of the monitor as points in this window, whatever its scale is now.
+    let to_pt = |rect: PxRect| rect_in_window(monitor, size, rect);
+    let (width, height) = (size.0 as i32, size.1 as i32);
+    let (cx0, cy0, cx1, cy1) = content_rect(size.0, size.1, spec.insets);
     let (cx0, cy0, cx1, cy1) = (cx0 as i32, cy0 as i32, cx1 as i32, cy1 as i32);
+    let picture = PxRect {
+        left: cx0,
+        top: cy0,
+        right: cx1,
+        bottom: cy1,
+    };
 
     // The picture and what was cut off around it.
     let has_bars = (cx0, cy0, cx1, cy1) != (0, 0, width, height);
     if has_bars {
-        let c = to_pt((cx0, cy0, cx1, cy1));
+        let c = to_pt(picture);
         let outline = [
             c.left_top(),
             c.right_top(),
@@ -145,55 +247,122 @@ fn paint(ui: &egui::Ui, spec: &PreviewSpec) {
         ));
         // Each bar with its thickness in pixels.
         let bars = [
-            (to_pt((0, 0, width, cy0)), cy0),
-            (to_pt((0, cy1, width, height)), height - cy1),
-            (to_pt((0, cy0, cx0, cy1)), cx0),
-            (to_pt((cx1, cy0, width, cy1)), width - cx1),
+            (
+                PxRect {
+                    left: 0,
+                    top: 0,
+                    right: width,
+                    bottom: cy0,
+                },
+                cy0,
+            ),
+            (
+                PxRect {
+                    left: 0,
+                    top: cy1,
+                    right: width,
+                    bottom: height,
+                },
+                height - cy1,
+            ),
+            (
+                PxRect {
+                    left: 0,
+                    top: cy0,
+                    right: cx0,
+                    bottom: cy1,
+                },
+                cx0,
+            ),
+            (
+                PxRect {
+                    left: cx1,
+                    top: cy0,
+                    right: width,
+                    bottom: cy1,
+                },
+                width - cx1,
+            ),
         ];
         for (rect, thickness) in bars {
             if thickness >= MIN_LABELED_BAR {
-                plate(painter, rect.center(), &format!("{thickness} px"), 14.0);
+                plate(
+                    painter,
+                    to_pt(rect).center(),
+                    &format!("{thickness} px"),
+                    14.0,
+                );
             }
+        }
+    }
+
+    if let Some(sampling) = &spec.sampling {
+        // Under the red areas, which are on the same edge when an output looks at it.
+        for bar in &sampling.bars {
+            let rect = to_pt(*bar);
+            hatch(painter, rect, SAMPLING_COLOR.gamma_multiply(0.45));
+            painter.rect_stroke(
+                rect,
+                0.0,
+                Stroke::new(1.0, SAMPLING_COLOR.gamma_multiply(0.7)),
+                StrokeKind::Inside,
+            );
+        }
+        for zone in &sampling.zones {
+            let rect = to_pt(zone.rect);
+            let divider = Stroke::new(1.0, SAMPLING_COLOR.gamma_multiply(0.55));
+            segment_dividers(painter, rect, zone, divider);
+            painter.extend(Shape::dashed_line(
+                &[
+                    rect.left_top(),
+                    rect.right_top(),
+                    rect.right_bottom(),
+                    rect.left_bottom(),
+                    rect.left_top(),
+                ],
+                Stroke::new(1.5, SAMPLING_COLOR),
+                6.0,
+                4.0,
+            ));
+            // Where an output samples the same edge, its own label is enough.
+            if !spec.zones.iter().any(|z| z.edge == zone.edge) {
+                plate(painter, rect.center(), &format!("{} px", depth(zone)), 13.0);
+            }
+        }
+        if let Some(cutout) = sampling.cutout {
+            let rect = cutout_in_window(monitor, cutout);
+            painter.extend(Shape::dashed_line(
+                &[
+                    rect.left_top(),
+                    rect.right_top(),
+                    rect.right_bottom(),
+                    rect.left_bottom(),
+                    rect.left_top(),
+                ],
+                Stroke::new(2.0, CUTOUT_COLOR),
+                7.0,
+                4.0,
+            ));
+            plate(
+                painter,
+                rect.left_top() + vec2(36.0, 12.0),
+                "kept free",
+                12.0,
+            );
         }
     }
 
     for zone in &spec.zones {
-        let rect = to_pt((
-            zone.rect.left - spec.rect.left,
-            zone.rect.top - spec.rect.top,
-            zone.rect.right - spec.rect.left,
-            zone.rect.bottom - spec.rect.top,
-        ));
+        let rect = to_pt(zone.rect);
         painter.rect_filled(rect, 0.0, ZONE_COLOR.gamma_multiply(0.14));
         let divider = Stroke::new(1.0, ZONE_COLOR.gamma_multiply(0.6));
-        for i in 1..zone.segments {
-            let t = i as f32 / zone.segments as f32;
-            if zone.along_y {
-                painter.hline(
-                    rect.x_range(),
-                    egui::lerp(rect.top()..=rect.bottom(), t),
-                    divider,
-                );
-            } else {
-                painter.vline(
-                    egui::lerp(rect.left()..=rect.right(), t),
-                    rect.y_range(),
-                    divider,
-                );
-            }
-        }
+        segment_dividers(painter, rect, zone, divider);
         painter.rect_stroke(rect, 0.0, Stroke::new(2.0, ZONE_COLOR), StrokeKind::Inside);
-
-        // The depth of the zone, the part that is sampled across the edge.
-        let depth = if zone.along_y {
-            zone.rect.width()
-        } else {
-            zone.rect.height()
-        };
-        plate(painter, rect.center(), &format!("{depth} px"), 13.0);
+        // The depth of the area, the part that is sampled across the edge.
+        plate(painter, rect.center(), &format!("{} px", depth(zone)), 13.0);
     }
 
-    let centre = to_pt((cx0, cy0, cx1, cy1)).center();
+    let picture_pt = to_pt(picture);
     // The bars as the capture clamps them.
     let used = Insets {
         top: cy0 as u32,
@@ -201,7 +370,86 @@ fn paint(ui: &egui::Ui, spec: &PreviewSpec) {
         left: cx0 as u32,
         right: (width - cx1) as u32,
     };
-    plate(painter, centre, &summary(spec.mode, used, has_bars), 14.0);
+    plate(
+        painter,
+        picture_pt.center(),
+        &summary(spec.mode, used, has_bars),
+        14.0,
+    );
+    legend(
+        painter,
+        picture_pt.left_top() + vec2(12.0, 12.0),
+        &legend_rows(spec, has_bars),
+    );
+}
+
+/// The thickness of an area across its edge.
+fn depth(zone: &ZoneSpec) -> i32 {
+    if zone.edge.is_vertical() {
+        zone.rect.width()
+    } else {
+        zone.rect.height()
+    }
+}
+
+/// The lines between the segments of an area.
+fn segment_dividers(painter: &egui::Painter, rect: Rect, zone: &ZoneSpec, stroke: Stroke) {
+    for i in 1..zone.segments {
+        let t = i as f32 / zone.segments as f32;
+        if zone.edge.is_vertical() {
+            painter.hline(
+                rect.x_range(),
+                egui::lerp(rect.top()..=rect.bottom(), t),
+                stroke,
+            );
+        } else {
+            painter.vline(
+                egui::lerp(rect.left()..=rect.right(), t),
+                rect.y_range(),
+                stroke,
+            );
+        }
+    }
+}
+
+/// Diagonal lines over `rect`, so what lies under it still shows.
+fn hatch(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let painter = painter.with_clip_rect(rect);
+    let stroke = Stroke::new(1.0, color);
+    let mut x = rect.left() - rect.height();
+    while x < rect.right() {
+        painter.line_segment(
+            [pos2(x, rect.bottom()), pos2(x + rect.height(), rect.top())],
+            stroke,
+        );
+        x += HATCH_SPACING;
+    }
+}
+
+/// What the colors mean, for the ones in use.
+fn legend_rows(spec: &PreviewSpec, has_bars: bool) -> Vec<(Color32, &'static str)> {
+    let mut rows = Vec::new();
+    if !spec.zones.is_empty() {
+        rows.push((ZONE_COLOR, "Sampled for the glow of a monitor"));
+    }
+    if let Some(sampling) = &spec.sampling {
+        rows.push((SAMPLING_COLOR, "Sampled for the glow on the bars"));
+        if !sampling.in_bars {
+            rows.push((
+                Color32::GRAY,
+                "Bars and cutout: shown only with \"Hide ... from screenshots\"",
+            ));
+        } else if !sampling.bars.is_empty() {
+            rows.push((SAMPLING_COLOR, "Hatched: where the glow on the bars lies"));
+        }
+        if sampling.cutout.is_some() {
+            rows.push((CUTOUT_COLOR, "Kept free of the glow (subtitles)"));
+        }
+    }
+    if has_bars {
+        rows.push((CONTENT_COLOR, "Picture"));
+    }
+    rows
 }
 
 /// What the capture does about black bars, for the middle of the picture.
@@ -227,4 +475,197 @@ fn plate(painter: &egui::Painter, center: Pos2, text: &str, size: f32) {
     let rect = Rect::from_center_size(center, galley.size() + vec2(14.0, 8.0));
     painter.rect_filled(rect, 5.0, Color32::from_black_alpha(190));
     painter.galley(rect.center() - galley.size() / 2.0, galley, Color32::WHITE);
+}
+
+/// A plate with a colored mark before each line, its top left corner at `origin`.
+fn legend(painter: &egui::Painter, origin: Pos2, rows: &[(Color32, &str)]) {
+    if rows.is_empty() {
+        return;
+    }
+    const MARK: f32 = 10.0;
+    const GAP: f32 = 8.0;
+    const PAD: f32 = 8.0;
+    let galleys: Vec<_> = rows
+        .iter()
+        .map(|(_, text)| {
+            painter.layout_no_wrap(
+                (*text).to_owned(),
+                FontId::proportional(13.0),
+                Color32::WHITE,
+            )
+        })
+        .collect();
+    let line = galleys.iter().map(|g| g.size().y).fold(MARK, f32::max) + 4.0;
+    let text_width = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
+    let size = vec2(
+        PAD * 2.0 + MARK + GAP + text_width,
+        PAD * 2.0 + line * rows.len() as f32 - 4.0,
+    );
+    let plate = Rect::from_min_size(origin, size);
+    painter.rect_filled(plate, 6.0, Color32::from_black_alpha(205));
+    for (i, ((color, _), galley)) in rows.iter().zip(galleys).enumerate() {
+        let top = plate.top() + PAD + line * i as f32;
+        let mark = Rect::from_min_size(pos2(plate.left() + PAD, top), vec2(MARK, MARK));
+        painter.rect_stroke(mark, 2.0, Stroke::new(2.0, *color), StrokeKind::Inside);
+        let at = pos2(mark.right() + GAP, top + MARK / 2.0);
+        painter.galley(
+            Align2::LEFT_CENTER.anchor_size(at, galley.size()).min,
+            galley,
+            Color32::WHITE,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::CaptureConfig;
+
+    fn capture(depth: u32, segments: u32) -> CaptureConfig {
+        CaptureConfig {
+            zone_depth_px: depth,
+            segments,
+            ..Default::default()
+        }
+    }
+
+    fn zone(sampling: &Sampling, edge: Edge) -> &ZoneSpec {
+        sampling.zones.iter().find(|z| z.edge == edge).unwrap()
+    }
+
+    #[test]
+    fn the_edges_are_sampled_inside_the_picture() {
+        let insets = Insets {
+            top: 100,
+            bottom: 100,
+            left: 0,
+            right: 0,
+        };
+        let s = bars_sampling((1920, 1080), insets, &capture(40, 6), None, true);
+        assert_eq!(s.zones.len(), 4);
+        // The picture is y 100..980.
+        assert_eq!(
+            zone(&s, Edge::Top).rect,
+            PxRect {
+                left: 0,
+                top: 100,
+                right: 1920,
+                bottom: 140
+            }
+        );
+        assert_eq!(
+            zone(&s, Edge::Bottom).rect,
+            PxRect {
+                left: 0,
+                top: 940,
+                right: 1920,
+                bottom: 980
+            }
+        );
+        assert_eq!(
+            zone(&s, Edge::Left).rect,
+            PxRect {
+                left: 0,
+                top: 100,
+                right: 40,
+                bottom: 980
+            }
+        );
+        assert_eq!(
+            zone(&s, Edge::Right).rect,
+            PxRect {
+                left: 1880,
+                top: 100,
+                right: 1920,
+                bottom: 980
+            }
+        );
+        assert!(s.zones.iter().all(|z| z.segments == 6));
+    }
+
+    #[test]
+    fn a_deep_area_stays_inside_a_small_picture() {
+        // The picture is y 400..680, 280 px high.
+        let insets = Insets {
+            top: 400,
+            bottom: 400,
+            left: 0,
+            right: 0,
+        };
+        let s = bars_sampling((1920, 1080), insets, &capture(1000, 4), None, true);
+        let top = zone(&s, Edge::Top).rect;
+        assert_eq!((top.top, top.bottom), (400, 680));
+    }
+
+    #[test]
+    fn the_bars_are_marked_only_while_the_layer_is_hidden_from_the_capture() {
+        let insets = Insets {
+            top: 100,
+            bottom: 100,
+            left: 0,
+            right: 0,
+        };
+        let cutout = Some(Cutout::default());
+        let shown = bars_sampling((1920, 1080), insets, &capture(40, 4), cutout, true);
+        assert_eq!(shown.bars.len(), 2);
+        assert_eq!(
+            shown.bars[0],
+            PxRect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 100
+            }
+        );
+        assert_eq!(shown.cutout, cutout);
+
+        let hidden = bars_sampling((1920, 1080), insets, &capture(40, 4), cutout, false);
+        assert!(hidden.bars.is_empty());
+        assert_eq!(hidden.cutout, None);
+        // The sampled edges are inside the picture, so they stay.
+        assert_eq!(hidden.zones, shown.zones);
+    }
+
+    #[test]
+    fn no_bars_no_marks_but_the_edges_of_the_whole_screen() {
+        let s = bars_sampling((1920, 1080), Insets::default(), &capture(40, 4), None, true);
+        assert!(s.bars.is_empty());
+        assert_eq!(zone(&s, Edge::Top).rect.top, 0);
+        assert_eq!(zone(&s, Edge::Right).rect.right, 1920);
+    }
+
+    #[test]
+    fn the_legend_names_only_what_is_drawn() {
+        let mut spec = PreviewSpec {
+            source: SourceId::test(1),
+            title: String::new(),
+            rect: PxRect::new(0, 0, 1920, 1080),
+            scale: 1.0,
+            insets: Insets::default(),
+            mode: BlackBarsMode::Off,
+            zones: Vec::new(),
+            sampling: None,
+        };
+        assert!(legend_rows(&spec, false).is_empty());
+        spec.sampling = Some(bars_sampling(
+            (1920, 1080),
+            Insets::symmetric(100, 0),
+            &capture(40, 4),
+            Some(Cutout::default()),
+            true,
+        ));
+        let rows = legend_rows(&spec, true);
+        assert_eq!(rows.len(), 4);
+        // Without the hiding, the marks are not drawn and the legend says why.
+        spec.sampling = Some(bars_sampling(
+            (1920, 1080),
+            Insets::symmetric(100, 0),
+            &capture(40, 4),
+            Some(Cutout::default()),
+            false,
+        ));
+        let rows = legend_rows(&spec, true);
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().any(|(_, t)| t.contains("Hide")));
+    }
 }

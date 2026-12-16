@@ -185,14 +185,14 @@ fn output_editor(
     ui.label("Overrides").on_hover_text(help::OVERRIDES);
     override_slider(
         ui,
-        "Zones per edge",
+        "Segments per edge",
         &mut output.segments,
         capture.segments,
         SEGMENTS_RANGE,
     );
     override_slider(
         ui,
-        "Capture zone depth",
+        "Sampling depth",
         &mut output.zone_depth_px,
         capture.zone_depth_px,
         ZONE_DEPTH_RANGE,
