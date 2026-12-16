@@ -343,7 +343,7 @@ fn scheme(
     );
 
     if let Some(cutout) = cutout {
-        let id = ui.id().with(("cutout", index));
+        let id = ui.scope_id().with(("cutout", index));
         cutout_editor(ui, &painter, frame, id, cutout);
     }
 
