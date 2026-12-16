@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- "Show sampled areas" now also shows the glow on the black bars: the four edges of the picture
+  that are sampled for it (amber), the bars it lies on (hatched), the area kept free for
+  subtitles, and a legend of the colors. The layer also appears over a monitor that is captured
+  only for the glow on its bars. The marks in the bars are drawn only while the frames are hidden
+  from screenshots, because Auto would otherwise see them in the bars.
 - "Keep an area free (subtitles)" for the glow on the bars (off by default): a rectangle, the same
   on every monitor and set in percent of the monitor, where the glow is not drawn, so the
   subtitles of a player stay readable. Draw it on the scheme of the bars, drag it or its sides to

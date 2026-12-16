@@ -2,6 +2,7 @@
 //! monitor that continues the picture into its bars. It is never captured (see
 //! `OverlayKind::BarsGlow`), so detecting the bars does not see it.
 
+use super::geometry::{cutout_in_window, rect_in_window};
 use super::glow_mesh::{MeshLook, MeshShape, glow_mesh};
 use super::glow_window::{FADE_MAX_STEP_SECS, animation_frame, eased, fade_step};
 use super::hover::{HoverReader, Target};
@@ -13,7 +14,7 @@ use crate::glow::bus::ColorBus;
 use crate::glow::color::adjust;
 use crate::glow::smoothing::Smoother;
 use crate::glow::{Rgb, SourceId, ZoneKey, bars_viewport_id};
-use eframe::egui::{self, Rect, Shape};
+use eframe::egui::{self, Shape};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -160,25 +161,6 @@ fn edge_index(edge: Edge) -> usize {
         .iter()
         .position(|&e| e == edge)
         .expect("every edge is in ALL")
-}
-
-/// A bar given in pixels of the monitor, in the points of the window (`window` is all of it,
-/// whatever the scale of the window is now).
-fn to_points(window: Rect, size: (u32, u32), bar: PxRect) -> Rect {
-    let sx = window.width() / size.0.max(1) as f32;
-    let sy = window.height() / size.1.max(1) as f32;
-    Rect::from_min_max(
-        window.min + egui::vec2(bar.left as f32 * sx, bar.top as f32 * sy),
-        window.min + egui::vec2(bar.right as f32 * sx, bar.bottom as f32 * sy),
-    )
-}
-
-/// The cutout (percent of the monitor) in the points of the window, whatever its scale.
-fn cutout_points(window: Rect, cutout: Cutout) -> Rect {
-    let at = |x: f32, y: f32| {
-        window.min + egui::vec2(x / 100.0 * window.width(), y / 100.0 * window.height())
-    };
-    Rect::from_min_max(at(cutout.x0, cutout.y0), at(cutout.x1, cutout.y1))
 }
 
 /// The windows of all sources, and what decides how long each lives.
@@ -401,11 +383,11 @@ fn render(
         }
 
         let shape = MeshShape {
-            rect: to_points(window, spec.size(), bar.rect),
+            rect: rect_in_window(window, spec.size(), bar.rect),
             anchor: edge.opposite(),
             along: bar.along,
             spread: None,
-            hole: spec.cutout.map(|c| cutout_points(window, c)),
+            hole: spec.cutout.map(|c| cutout_in_window(window, c)),
         };
         let look = MeshLook {
             backing: GlowMode::Overlay,
@@ -433,6 +415,7 @@ mod tests {
     use super::*;
     use crate::display::MonitorInfo;
     use crate::glow::bus::SourceBars;
+    use eframe::egui::Rect;
 
     #[test]
     fn the_window_stays_for_the_grace_after_the_last_bar() {
@@ -565,7 +548,7 @@ mod tests {
             bottom: 100,
         };
         let at = |w: f32, h: f32| {
-            to_points(
+            rect_in_window(
                 Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(w, h)),
                 (2000, 1000),
                 bar,
@@ -621,7 +604,7 @@ mod tests {
             y1: 100.0,
         };
         let at = |w: f32, h: f32| {
-            cutout_points(
+            cutout_in_window(
                 Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(w, h)),
                 cutout,
             )

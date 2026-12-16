@@ -28,18 +28,18 @@ Get-Content .\SideGlow.exe.sha256
   vertical offsets, portrait orientation and mixed DPI scaling.
 - Automatic layout: every monitor that touches a captured monitor gets a glow. Click
   monitors in the settings map to choose which ones are captured.
-- Several colors per edge (zones), with stretched or physically aligned mapping.
+- Several colors per edge (segments), with stretched or physically aligned mapping.
 - Physically based glow: brightness falls off like light from a real LED strip, so bright
   zones reach further than dim ones.
 - Backing, global with a per-output override: **Transparent** (click-through, on top of your
   windows) or **Black** (the monitor is only used as a light and fades into black).
-- Black bars: the capture zones can stay inside the picture of a letterboxed or pillarboxed
+- Black bars: the sampled areas can stay inside the picture of a letterboxed or pillarboxed
   video, with the bars found automatically or set by hand.
 - Black is transparent: Transparent glows fade out where the captured color is black, so dark
   scenes and bars don't dim what is on the neighbouring monitor.
 - Fade on hover (off by default, global with a per-output override): the glow of a monitor
   fades out completely while the cursor is on that monitor, with either backing.
-- Global zone, depth and opacity settings, with per-output overrides.
+- Global segment, sampling depth and opacity settings, with per-output overrides.
 - Frame-rate independent smoothing, linear-light color averaging, dithered gradients.
 - Low overhead: only the edge zones are read back from the GPU, and nothing is redrawn
   while the screen doesn't change.
@@ -57,8 +57,8 @@ edited by hand while SideGlow is not running. Release builds write a log to
 with the log next to it, and can run alongside a regular instance.
 
 The glow windows are excluded from screen capture, so they don't show up in screenshots
-or recordings (and don't feed back into the capture). The zone frames have a setting of their
-own for that.
+or recordings (and don't feed back into the capture). The frames of
+**Show sampled areas** have a setting of their own for that.
 
 With **Black bars** on Auto, a few lines of the captured monitor are checked four times a
 second. Bars that are the same on both sides of the picture are found; uneven ones (subtitles,

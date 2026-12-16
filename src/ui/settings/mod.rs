@@ -60,7 +60,7 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
                 monitor_map(ui, view.config, view.monitors, view.outputs, view.bus);
                 ui.checkbox(&mut view.config.auto_layout, "Automatic layout")
                     .on_hover_text(help::AUTO_LAYOUT);
-                ui.checkbox(&mut view.config.show_zone_preview, "Show capture zones")
+                ui.checkbox(&mut view.config.show_zone_preview, "Show sampled areas")
                     .on_hover_text(help::ZONE_PREVIEW);
                 ui.checkbox(
                     &mut view.config.hide_from_capture,
@@ -69,7 +69,7 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
                 .on_hover_text(help::HIDE_FROM_CAPTURE);
                 ui.checkbox(
                     &mut view.config.hide_preview_from_capture,
-                    "Hide capture zones from screenshots",
+                    "Hide sampled areas from screenshots",
                 )
                 .on_hover_text(help::HIDE_PREVIEW_FROM_CAPTURE);
             });
@@ -232,12 +232,12 @@ fn capture_section(ui: &mut egui::Ui, capture: &mut CaptureConfig) {
         ui,
         &mut capture.segments,
         SEGMENTS_RANGE,
-        "Zones per edge",
+        "Segments per edge",
         help::ZONES,
     );
     ui.add(
         egui::Slider::new(&mut capture.zone_depth_px, ZONE_DEPTH_RANGE)
-            .text("Capture zone depth")
+            .text("Sampling depth")
             .suffix(" px"),
     )
     .on_hover_text(help::ZONE_DEPTH);

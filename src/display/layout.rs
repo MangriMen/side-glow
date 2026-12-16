@@ -370,12 +370,57 @@ pub fn static_insets(bars: &BlackBarsConfig, width: u32, height: u32) -> Insets 
     }
 }
 
+/// One source monitor with a layer of the zone preview over it.
+#[derive(Debug)]
+pub struct PreviewGroup<'a> {
+    pub source: &'a MonitorInfo,
+    /// The outputs sampling this monitor, none for one that is captured only for the glow on
+    /// its bars.
+    pub outputs: Vec<&'a ResolvedOutput>,
+    /// The glow on the bars of this monitor is on (it is one of `bars_sources`).
+    pub bars_glow: bool,
+}
+
+/// The source monitors of `outputs` first, then those only in `bars_sources`; one group per
+/// monitor. What exists depends only on the configuration, never on what the capture found.
+pub fn preview_groups<'a>(
+    outputs: &'a [ResolvedOutput],
+    bars_sources: &'a [MonitorInfo],
+) -> Vec<PreviewGroup<'a>> {
+    let same = |a: &MonitorInfo, b: &MonitorInfo| {
+        a.handle == b.handle && a.id.device_path == b.id.device_path
+    };
+    let mut groups: Vec<PreviewGroup<'a>> = Vec::new();
+    for output in outputs {
+        match groups.iter_mut().find(|g| same(g.source, &output.source)) {
+            Some(group) => group.outputs.push(output),
+            None => groups.push(PreviewGroup {
+                source: &output.source,
+                outputs: vec![output],
+                bars_glow: false,
+            }),
+        }
+    }
+    for source in bars_sources {
+        match groups.iter_mut().find(|g| same(g.source, source)) {
+            Some(group) => group.bars_glow = true,
+            None => groups.push(PreviewGroup {
+                source,
+                outputs: Vec::new(),
+                bars_glow: true,
+            }),
+        }
+    }
+    groups
+}
+
 /// The bars the capture is using for the source of `output`, in the pixels of its frame
 /// (`reported`: the bars and the frame size), scaled to the monitor's rectangle if the
 /// frame is of another size. Only detected bars are taken from the capture: the others
 /// follow the settings at once, and a still screen sends no frame to report a change.
 /// Before the first frame, the static bars.
-pub fn preview_insets(output: &ResolvedOutput, reported: Option<(Insets, (u32, u32))>) -> Insets {
+#[cfg(test)]
+fn preview_insets(output: &ResolvedOutput, reported: Option<(Insets, (u32, u32))>) -> Insets {
     let src = &output.source.rect;
     let (width, height) = (src.width().max(0) as u32, src.height().max(0) as u32);
     source_insets(&output.bars, (width, height), reported)
@@ -1010,6 +1055,43 @@ mod tests {
 
         config.outputs[0].enabled = false;
         assert!(resolve(&config, &monitors).is_empty());
+    }
+
+    #[test]
+    fn a_preview_group_is_made_for_every_source_once() {
+        let monitors = [
+            monitor("C", PxRect::new(0, 0, 1920, 1080), true),
+            monitor("R", PxRect::new(1920, 0, 1920, 1080), false),
+            monitor("L", PxRect::new(-1920, 0, 1920, 1080), false),
+        ];
+        let mut config = Config::default();
+        let sources = source_monitors(&config, &monitors);
+        config.outputs = auto_outputs(&monitors, &sources, &[]);
+        let outputs = resolve(&config, &monitors);
+        assert!(outputs.len() >= 2);
+
+        // Without the glow on the bars: the sources of the outputs, one layer each.
+        let plain = preview_groups(&outputs, &[]);
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0].outputs.len(), outputs.len());
+        assert!(!plain[0].bars_glow);
+
+        // With it, a source of the outputs is the same group, only marked.
+        let marked = preview_groups(&outputs, &monitors[..1]);
+        assert_eq!(marked.len(), 1);
+        assert!(marked[0].bars_glow);
+
+        // A monitor without outputs gets a group of its own, after the others.
+        let both = preview_groups(&outputs, &monitors[1..2]);
+        assert_eq!(both.len(), 2);
+        assert!(!both[0].bars_glow && !both[0].outputs.is_empty());
+        assert!(both[1].bars_glow && both[1].outputs.is_empty());
+        assert_eq!(both[1].source.id.name, "R");
+
+        // And one with no outputs at all (a lone monitor).
+        let lone = preview_groups(&[], &monitors[..1]);
+        assert_eq!(lone.len(), 1);
+        assert!(lone[0].outputs.is_empty() && lone[0].bars_glow);
     }
 
     #[test]

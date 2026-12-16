@@ -3,17 +3,22 @@
 pub const AUTO_LAYOUT: &str = "Create a glow on every monitor that touches a captured \
     monitor, and keep it up to date when monitors are connected or moved.\n\
     Turn off to add and edit outputs by hand.";
-pub const ZONE_PREVIEW: &str = "Draw red frames around the areas of the screen that are \
-    sampled. Black bars set by hand are taken into account; the ones found automatically are \
-    not shown yet.";
+pub const ZONE_PREVIEW: &str = "Draw frames over the captured monitors that show what is \
+    sampled, with a legend of the colors. Red: the areas sampled for the glow of a monitor. \
+    Amber: the four edges of the picture sampled for the glow on the black bars, with the \
+    bars hatched and the area kept free for subtitles marked. Cyan: the picture, with the \
+    size of the black bars in use.\n\
+    The marks in the black bars are drawn only while the frames are hidden from screenshots \
+    (the next setting): otherwise Auto would see them in the bars and lose the bars.";
 pub const HIDE_FROM_CAPTURE: &str = "Keeps the glow out of screenshots and screen recordings. \
     Leave it on while a glowing monitor is also captured: otherwise the glow is sampled and \
     feeds back into itself.";
-pub const HIDE_PREVIEW_FROM_CAPTURE: &str = "Keeps the red capture-zone frames out of \
+pub const HIDE_PREVIEW_FROM_CAPTURE: &str = "Keeps the frames of the sampled areas out of \
     screenshots and screen recordings, and out of SideGlow's own capture, where they would \
-    be mistaken for part of the picture. Turn it off to show the frames in a screenshot.";
+    be mistaken for part of the picture. Turn it off to show the frames in a screenshot; \
+    the black bars are then not marked (the glow on them and the area kept free).";
 pub const BLACK_BARS: &str = "Black bars around the picture, like the ones of a movie with a \
-    different aspect ratio. The capture zones stay inside the picture, so the neighbouring \
+    different aspect ratio. The sampled areas stay inside the picture, so the neighbouring \
     monitors glow with its colors instead of black.\n\
     Off: the whole screen is the picture.\n\
     Auto: the bars are found by looking at a few lines of the screen. Bars that are not the \
@@ -73,12 +78,14 @@ pub const SMOOTHING: &str = "How long color changes take. Higher values are calm
 
 pub const ZONES: &str = "How many separate colors are taken along each edge.\n\
     1: one average color per side.\n\
-    More: the glow follows the picture along the edge, like Ambilight.";
+    More: the glow follows the picture along the edge, like Ambilight.\n\
+    The glow on the black bars takes the global value, whatever an output sets.";
 pub const ZONE_DEPTH: &str = "How far into the captured screen, in pixels, colors are \
-    averaged for each edge. Small values react to what is right at the border.";
+    averaged for each edge. Small values react to what is right at the border.\n\
+    The glow on the black bars takes the global value, whatever an output sets.";
 pub const FPS: &str = "How often the screen is sampled. Higher is more responsive and \
     uses more CPU and GPU. Changing it briefly restarts capture.";
-pub const STRIDE: &str = "Only every Nth pixel of a capture zone is averaged, in both \
+pub const STRIDE: &str = "Only every Nth pixel of a sampled area is averaged, in both \
     directions. Higher is cheaper and usually looks the same.";
 
 pub const OUTPUT_ENABLED: &str = "Turn this glow on or off.";
