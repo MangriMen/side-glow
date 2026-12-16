@@ -74,6 +74,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The glow windows cover the whole monitor: the top row of pixels is no longer left to
+  what is behind the window (a gray line over the black backing), and the glow is no
+  longer drawn one pixel too low.
 - The `test_pattern` window stays on top of the taskbar. The taskbar showed in the capture
   below the bottom bar, so Auto found no bars there (the sides differed) unless the zone
   preview was on. The Black bars help now mentions a taskbar at the edge of the screen.
