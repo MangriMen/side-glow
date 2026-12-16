@@ -5,17 +5,18 @@ use eframe::egui::{self, ViewportBuilder, ViewportCommand};
 use eframe::egui_wgpu;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_DONOTROUND, DwmSetWindowAttribute,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GWL_EXSTYLE, GetWindowDisplayAffinity, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
-    WS_EX_NOACTIVATE,
+    GetWindowThreadProcessId, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_NCCALCSIZE, WS_EX_NOACTIVATE,
 };
 use windows::core::HSTRING;
 
@@ -423,7 +424,54 @@ fn tune_window(title: &str, last_try: bool) -> Option<HWND> {
     } {
         log::warn!("cannot disable the shadow of '{title}': {err}");
     }
+    keep_client_area(hwnd, title);
     Some(hwnd)
+}
+
+const NO_INSET_SUBCLASS_ID: usize = 0x5347_4c57;
+
+/// Makes the client area of the window the whole window.
+///
+/// egui-winit asks winit for the DWM shadow of an undecorated window, and winit gets it by
+/// taking one row off the top of the client area. The row is left to whatever is behind the
+/// window (a gray line over a black backing) and the glow is drawn one pixel lower than the
+/// monitor. The shadow is off for the overlays anyway, so the row is given back.
+fn keep_client_area(hwnd: HWND, title: &str) {
+    // Called on the thread that owns the window, as `SetWindowSubclass` needs.
+    if !unsafe { SetWindowSubclass(hwnd, Some(no_inset_proc), NO_INSET_SUBCLASS_ID, 0) }.as_bool() {
+        log::warn!("cannot keep the client area of '{title}'");
+        return;
+    }
+    // The frame is calculated again with the new procedure.
+    if let Err(err) = unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    } {
+        log::warn!("cannot recalculate the frame of '{title}': {err}");
+    }
+}
+
+/// Runs before winit's own procedure: the window has no frame, so its client area is all
+/// of it.
+unsafe extern "system" fn no_inset_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    if msg == WM_NCCALCSIZE && wparam.0 != 0 {
+        return LRESULT(0);
+    }
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
 /// The top-level window with this title that belongs to this process.
