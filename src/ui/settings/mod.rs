@@ -119,7 +119,7 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
                 action = Some(SettingsAction::TogglePause);
             }
             // A first click asks, so the outputs and all tuning aren't lost to a misclick.
-            let confirm_id = ui.id().with("confirm-reset");
+            let confirm_id = ui.scope_id().with("confirm-reset");
             let confirming = ui.data(|d| d.get_temp::<bool>(confirm_id)).unwrap_or(false);
             if confirming {
                 if ui
