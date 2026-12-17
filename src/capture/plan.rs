@@ -41,12 +41,8 @@ pub fn zone_geometry(
     if !zone.project_spans {
         return (rect, zone.spans.clone());
     }
-    let (len, start, content_len) = if zone.edge.is_vertical() {
-        (frame.1, content.1, content.3 - content.1)
-    } else {
-        (frame.0, content.0, content.2 - content.0)
-    };
-    let project = |f| project_onto_content(f, len, start, content_len);
+    let (start, end) = zone.edge.along(content.ranges());
+    let project = |f| project_onto_content(f, zone.edge.along(frame), start, end - start);
     let spans = zone
         .spans
         .iter()
@@ -84,7 +80,7 @@ fn plan_of<'a>(
 ) -> &'a mut SourcePlan {
     if let Some(index) = plans
         .iter()
-        .position(|p| p.monitor.handle == monitor.handle)
+        .position(|p| p.monitor.is_same_monitor(monitor))
     {
         return &mut plans[index];
     }
@@ -139,6 +135,7 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::config::bars::ManualBars;
+    use crate::display::test_support::frame as rect_of;
 
     fn monitor(name: &str, left: i32, primary: bool) -> MonitorInfo {
         use crate::config::MonitorId;
@@ -205,10 +202,10 @@ mod tests {
         for project in [false, true] {
             let (rect, got) = zone_geometry(
                 frame,
-                (0, 0, 1920, 1080),
+                FrameRect::whole(1920, 1080),
                 &zone(Edge::Right, project, spans.clone()),
             );
-            assert_eq!(rect, (1820, 0, 1920, 1080));
+            assert_eq!(rect, rect_of(1820, 0, 1920, 1080));
             assert_eq!(got, spans);
         }
     }
@@ -219,10 +216,10 @@ mod tests {
         // 12% letterbox: the zone is as tall as the picture and the spans are not touched.
         let (rect, got) = zone_geometry(
             (1920, 1080),
-            (0, 130, 1920, 950),
+            rect_of(0, 130, 1920, 950),
             &zone(Edge::Left, false, spans.clone()),
         );
-        assert_eq!(rect, (0, 130, 100, 950));
+        assert_eq!(rect, rect_of(0, 130, 100, 950));
         assert_eq!(got, spans);
     }
 
@@ -234,10 +231,10 @@ mod tests {
         let spans = vec![(0.25, 0.5), (0.5, 0.75)];
         let (rect, got) = zone_geometry(
             (1920, 1080),
-            (0, 130, 1920, 950),
+            rect_of(0, 130, 1920, 950),
             &zone(Edge::Right, true, spans),
         );
-        assert_eq!(rect, (1820, 130, 1920, 950));
+        assert_eq!(rect, rect_of(1820, 130, 1920, 950));
         let px = |f: f32| 130.0 + f * 820.0;
         let want = [(270.0, 540.0), (540.0, 810.0)];
         for ((a, b), (from, to)) in got.into_iter().zip(want) {
@@ -250,7 +247,7 @@ mod tests {
         // The neighbour faces the top 0.1..0.4 of the screen, but the picture starts at 0.25.
         let (_, got) = zone_geometry(
             (1000, 1000),
-            (0, 250, 1000, 750),
+            rect_of(0, 250, 1000, 750),
             &zone(Edge::Left, true, vec![(0.1, 0.2), (0.2, 0.4)]),
         );
         assert_eq!(got[0], (0.0, 0.0));
@@ -262,10 +259,10 @@ mod tests {
     fn horizontal_edges_use_the_width() {
         let (rect, got) = zone_geometry(
             (1000, 500),
-            (200, 0, 800, 500),
+            rect_of(200, 0, 800, 500),
             &zone(Edge::Top, true, vec![(0.2, 0.5), (0.5, 0.8)]),
         );
-        assert_eq!(rect, (200, 0, 800, 100));
+        assert_eq!(rect, rect_of(200, 0, 800, 100));
         assert_eq!(got, vec![(0.0, 0.5), (0.5, 1.0)]);
     }
 

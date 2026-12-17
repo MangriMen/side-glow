@@ -53,7 +53,7 @@ pub fn bars_sources(
             .flatten(),
     );
     for monitor in candidates {
-        if !sources.iter().any(|s| s.handle == monitor.handle) {
+        if !sources.iter().any(|s| s.is_same_monitor(monitor)) {
             sources.push(monitor.clone());
         }
     }
@@ -86,7 +86,7 @@ pub fn resolve(config: &Config, monitors: &[MonitorInfo]) -> Vec<ResolvedOutput>
         .filter_map(|o| {
             let source = find(&o.source)?;
             let target = find(&o.target)?;
-            if source.handle == target.handle || !seen.insert(o.key()) {
+            if source.is_same_monitor(target) || !seen.insert(o.key()) {
                 return None;
             }
             Some(ResolvedOutput {

@@ -95,7 +95,7 @@ pub fn new_manual_output(
         .iter()
         .find(|m| m.is_primary)
         .or(monitors.first())?;
-    for target in monitors.iter().filter(|m| m.handle != source.handle) {
+    for target in monitors.iter().filter(|m| !m.is_same_monitor(source)) {
         let facing = adjacent_edge(&source.rect, &target.rect);
         let edges = facing
             .into_iter()

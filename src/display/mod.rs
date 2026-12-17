@@ -39,6 +39,22 @@ impl PxRect {
         self.bottom - self.top
     }
 
+    /// The x and the y range, each `(start, end)`, as `Edge::along` and `Edge::across` take
+    /// them.
+    pub const fn ranges(&self) -> ((i32, i32), (i32, i32)) {
+        ((self.left, self.right), (self.top, self.bottom))
+    }
+
+    /// The same rectangle moved by `dx` and `dy` pixels.
+    pub const fn translated(self, dx: i32, dy: i32) -> Self {
+        Self {
+            left: self.left + dx,
+            top: self.top + dy,
+            right: self.right + dx,
+            bottom: self.bottom + dy,
+        }
+    }
+
     /// The size in pixels; an inverted rectangle has none.
     pub fn size_u32(&self) -> (u32, u32) {
         (self.width().max(0) as u32, self.height().max(0) as u32)
@@ -54,4 +70,38 @@ pub struct MonitorInfo {
     /// DPI scale factor (1.0 = 96 DPI).
     pub scale: f32,
     pub is_primary: bool,
+}
+
+impl MonitorInfo {
+    /// Whether `other` is this monitor as the display configuration of the moment knows it:
+    /// the same handle and device path. Capture sessions and `SourceId` tell monitors apart the
+    /// same way; a saved `MonitorId` is matched to a monitor with `MonitorId::matches` instead.
+    pub fn is_same_monitor(&self, other: &Self) -> bool {
+        self.handle == other.handle && self.id.device_path == other.id.device_path
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::monitor;
+    use super::*;
+
+    #[test]
+    fn a_monitor_is_its_handle_and_device_path() {
+        let a = monitor("A", PxRect::new(0, 0, 1920, 1080), true);
+        let moved = MonitorInfo {
+            rect: PxRect::new(1920, 0, 1920, 1080),
+            is_primary: false,
+            ..a.clone()
+        };
+        assert!(a.is_same_monitor(&moved));
+
+        // Windows reuses handle values after a display change.
+        let mut reused = a.clone();
+        reused.id.device_path = "path-B".into();
+        assert!(!a.is_same_monitor(&reused));
+        let mut other_handle = a.clone();
+        other_handle.handle += 1;
+        assert!(!a.is_same_monitor(&other_handle));
+    }
 }

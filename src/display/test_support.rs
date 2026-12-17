@@ -1,7 +1,18 @@
 //! Fixtures shared by the tests of several modules.
 
+use super::layout::FrameRect;
 use super::{MonitorInfo, PxRect};
 use crate::config::{Config, Edge, MonitorId, OutputConfig};
+
+/// A rectangle inside a frame from its left, top, right and bottom.
+pub fn frame(left: u32, top: u32, right: u32, bottom: u32) -> FrameRect {
+    FrameRect {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
 
 pub fn monitor(name: &str, rect: PxRect, primary: bool) -> MonitorInfo {
     MonitorInfo {

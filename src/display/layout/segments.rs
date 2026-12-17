@@ -22,11 +22,7 @@ impl SegmentLayout {
         if mapping == SegmentMapping::Stretch {
             return Self::FULL;
         }
-        let (src_range, dst_range) = if edge.is_vertical() {
-            ((src.top, src.bottom), (dst.top, dst.bottom))
-        } else {
-            ((src.left, src.right), (dst.left, dst.right))
-        };
+        let (src_range, dst_range) = (edge.along(src.ranges()), edge.along(dst.ranges()));
         let lo = src_range.0.max(dst_range.0);
         let hi = src_range.1.min(dst_range.1);
         if hi <= lo {

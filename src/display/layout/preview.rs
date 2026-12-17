@@ -20,12 +20,12 @@ pub fn preview_groups<'a>(
     outputs: &'a [ResolvedOutput],
     bars_sources: &'a [MonitorInfo],
 ) -> Vec<PreviewGroup<'a>> {
-    let same = |a: &MonitorInfo, b: &MonitorInfo| {
-        a.handle == b.handle && a.id.device_path == b.id.device_path
-    };
     let mut groups: Vec<PreviewGroup<'a>> = Vec::new();
     for output in outputs {
-        match groups.iter_mut().find(|g| same(g.source, &output.source)) {
+        match groups
+            .iter_mut()
+            .find(|g| g.source.is_same_monitor(&output.source))
+        {
             Some(group) => group.outputs.push(output),
             None => groups.push(PreviewGroup {
                 source: &output.source,
@@ -35,7 +35,7 @@ pub fn preview_groups<'a>(
         }
     }
     for source in bars_sources {
-        match groups.iter_mut().find(|g| same(g.source, source)) {
+        match groups.iter_mut().find(|g| g.source.is_same_monitor(source)) {
             Some(group) => group.bars_glow = true,
             None => groups.push(PreviewGroup {
                 source,

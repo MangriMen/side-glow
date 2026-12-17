@@ -5,33 +5,87 @@ use super::{Insets, max_inset};
 use crate::config::Edge;
 use crate::display::PxRect;
 
-/// A rectangle `(x0, y0, x1, y1)` inside a frame, end-exclusive.
-pub type FrameRect = (u32, u32, u32, u32);
+/// A rectangle inside a frame, in pixels from its top left; `right` and `bottom` are
+/// exclusive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameRect {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+impl FrameRect {
+    /// The whole frame of `width`×`height` pixels.
+    pub const fn whole(width: u32, height: u32) -> Self {
+        Self {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        }
+    }
+
+    /// The rectangle over an x and a y range, each `(start, end)`.
+    pub const fn from_ranges((left, right): (u32, u32), (top, bottom): (u32, u32)) -> Self {
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    pub const fn width(self) -> u32 {
+        self.right - self.left
+    }
+
+    pub const fn height(self) -> u32 {
+        self.bottom - self.top
+    }
+
+    /// The x and the y range, each `(start, end)`, as `Edge::along` and `Edge::across` take
+    /// them.
+    pub const fn ranges(self) -> ((u32, u32), (u32, u32)) {
+        ((self.left, self.right), (self.top, self.bottom))
+    }
+
+    /// The same rectangle in signed pixels, still from the top left of the frame.
+    pub fn to_px(self) -> PxRect {
+        PxRect {
+            left: self.left as i32,
+            top: self.top as i32,
+            right: self.right as i32,
+            bottom: self.bottom as i32,
+        }
+    }
+}
 
 /// The picture inside a `width`×`height` frame. Every bar is limited to `max_inset`, so the
 /// result is never empty, whatever the insets or the frame size are.
 pub fn content_rect(width: u32, height: u32, insets: Insets) -> FrameRect {
     let (max_x, max_y) = (max_inset(width), max_inset(height));
-    (
-        insets.left.min(max_x),
-        insets.top.min(max_y),
-        width - insets.right.min(max_x),
-        height - insets.bottom.min(max_y),
-    )
+    FrameRect {
+        left: insets.left.min(max_x),
+        top: insets.top.min(max_y),
+        right: width - insets.right.min(max_x),
+        bottom: height - insets.bottom.min(max_y),
+    }
 }
 
 /// Capture zone along one edge of `content`, `depth` pixels deep (at least 1, at most the
 /// size of `content`).
 pub fn capture_zone_in(content: FrameRect, edge: Edge, depth: u32) -> FrameRect {
-    let (x0, y0, x1, y1) = content;
-    let depth_x = depth.clamp(1, (x1 - x0).max(1));
-    let depth_y = depth.clamp(1, (y1 - y0).max(1));
-    match edge {
-        Edge::Left => (x0, y0, x0 + depth_x, y1),
-        Edge::Right => (x1 - depth_x, y0, x1, y1),
-        Edge::Top => (x0, y0, x1, y0 + depth_y),
-        Edge::Bottom => (x0, y1 - depth_y, x1, y1),
-    }
+    let ranges = content.ranges();
+    let (start, end) = edge.across(ranges);
+    let depth = depth.clamp(1, (end - start).max(1));
+    let across = if edge.is_far() {
+        (end - depth, end)
+    } else {
+        (start, start + depth)
+    };
+    let (x, y) = edge.to_xy(edge.along(ranges), across);
+    FrameRect::from_ranges(x, y)
 }
 
 /// A black bar of a monitor, where the glow on the bars is drawn.
@@ -49,13 +103,21 @@ pub struct BarRect {
 /// `Edge::ALL`; the sides without a bar are left out. The left and right bars are as high
 /// as the picture, so the top and bottom bars take the corners (and span the whole width).
 pub fn bar_rects((width, height): (u32, u32), insets: Insets) -> Vec<BarRect> {
-    let (x0, y0, x1, y1) = content_rect(width, height, insets);
+    let FrameRect {
+        left: x0,
+        top: y0,
+        right: x1,
+        bottom: y1,
+    } = content_rect(width, height, insets);
     let w = width.max(1) as f32;
-    let rect = |left: u32, top: u32, right: u32, bottom: u32| PxRect {
-        left: left as i32,
-        top: top as i32,
-        right: right as i32,
-        bottom: bottom as i32,
+    let rect = |left, top, right, bottom| {
+        FrameRect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+        .to_px()
     };
     let across = (x0 as f32 / w, x1 as f32 / w);
     let mut bars = Vec::new();
@@ -78,26 +140,30 @@ mod tests {
     use crate::config::BlackBarsConfig;
     use crate::config::BlackBarsMode;
     use crate::display::layout::source_insets;
+    use crate::display::test_support::frame;
 
     /// The zone of a whole frame, i.e. without bars.
     fn capture_zone(width: u32, height: u32, edge: Edge, depth: u32) -> FrameRect {
-        capture_zone_in((0, 0, width, height), edge, depth)
+        capture_zone_in(FrameRect::whole(width, height), edge, depth)
     }
 
     #[test]
     fn capture_zone_is_clamped_to_the_frame() {
-        assert_eq!(capture_zone(1920, 1080, Edge::Left, 120), (0, 0, 120, 1080));
+        assert_eq!(
+            capture_zone(1920, 1080, Edge::Left, 120),
+            frame(0, 0, 120, 1080)
+        );
         assert_eq!(
             capture_zone(1920, 1080, Edge::Right, 120),
-            (1800, 0, 1920, 1080)
+            frame(1800, 0, 1920, 1080)
         );
         assert_eq!(
             capture_zone(1920, 1080, Edge::Top, 5000),
-            (0, 0, 1920, 1080)
+            frame(0, 0, 1920, 1080)
         );
         assert_eq!(
             capture_zone(1920, 1080, Edge::Bottom, 100),
-            (0, 980, 1920, 1080)
+            frame(0, 980, 1920, 1080)
         );
     }
 
@@ -105,7 +171,7 @@ mod tests {
     fn content_rect_is_the_frame_without_bars() {
         assert_eq!(
             content_rect(1920, 1080, Insets::default()),
-            (0, 0, 1920, 1080)
+            FrameRect::whole(1920, 1080)
         );
         let bars = Insets {
             top: 130,
@@ -113,7 +179,7 @@ mod tests {
             left: 10,
             right: 20,
         };
-        assert_eq!(content_rect(1920, 1080, bars), (10, 130, 1900, 950));
+        assert_eq!(content_rect(1920, 1080, bars), frame(10, 130, 1900, 950));
     }
 
     #[test]
@@ -125,40 +191,40 @@ mod tests {
             right: u32::MAX,
         };
         // Each bar is cut to two fifths, which leaves a fifth in the middle.
-        assert_eq!(content_rect(1000, 500, huge), (400, 200, 600, 300));
+        assert_eq!(content_rect(1000, 500, huge), frame(400, 200, 600, 300));
         for size in 1..=8 {
-            let (x0, y0, x1, y1) = content_rect(size, size, huge);
-            assert!(x1 > x0 && y1 > y0, "size {size}");
-            assert!(x1 <= size && y1 <= size);
+            let c = content_rect(size, size, huge);
+            assert!(c.right > c.left && c.bottom > c.top, "size {size}");
+            assert!(c.right <= size && c.bottom <= size);
         }
     }
 
     #[test]
     fn capture_zone_in_stays_inside_the_content() {
-        let content = (240, 130, 1680, 950);
+        let content = frame(240, 130, 1680, 950);
         assert_eq!(
             capture_zone_in(content, Edge::Left, 120),
-            (240, 130, 360, 950)
+            frame(240, 130, 360, 950)
         );
         assert_eq!(
             capture_zone_in(content, Edge::Right, 120),
-            (1560, 130, 1680, 950)
+            frame(1560, 130, 1680, 950)
         );
         assert_eq!(
             capture_zone_in(content, Edge::Top, 100),
-            (240, 130, 1680, 230)
+            frame(240, 130, 1680, 230)
         );
         assert_eq!(
             capture_zone_in(content, Edge::Bottom, 100),
-            (240, 850, 1680, 950)
+            frame(240, 850, 1680, 950)
         );
         // Deeper than the picture: the whole picture on that axis.
         assert_eq!(capture_zone_in(content, Edge::Left, 5000), content);
         assert_eq!(capture_zone_in(content, Edge::Bottom, 5000), content);
         // A picture one pixel wide still gives a one-pixel zone.
         assert_eq!(
-            capture_zone_in((5, 0, 6, 10), Edge::Right, 120),
-            (5, 0, 6, 10)
+            capture_zone_in(frame(5, 0, 6, 10), Edge::Right, 120),
+            frame(5, 0, 6, 10)
         );
     }
 

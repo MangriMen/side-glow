@@ -8,7 +8,7 @@ use crate::display::layout::{ResolvedOutput, source_monitors};
 use crate::display::{MonitorInfo, PxRect};
 use crate::i18n::{Key, tr};
 use crate::ui::glow::to_color32;
-use eframe::egui::{self, Align2, FontId, Rect, Sense, StrokeKind};
+use eframe::egui::{self, Align2, FontId, Rangef, Rect, Sense, StrokeKind};
 
 /// Scaled-down picture of the virtual desktop. Captured monitors are highlighted, and
 /// every glow is drawn as a strip of its live colors.
@@ -115,23 +115,14 @@ pub fn monitor_map(
 
 /// Strip of `thickness` points along `edge` of `rect`, from fraction `a` to `b`.
 fn edge_strip(rect: Rect, edge: Edge, a: f32, b: f32, thickness: f32) -> Rect {
-    let along_x = |t: f32| egui::lerp(rect.left()..=rect.right(), t);
-    let along_y = |t: f32| egui::lerp(rect.top()..=rect.bottom(), t);
-    match edge {
-        Edge::Left => Rect::from_x_y_ranges(
-            rect.left()..=rect.left() + thickness,
-            along_y(a)..=along_y(b),
-        ),
-        Edge::Right => Rect::from_x_y_ranges(
-            rect.right() - thickness..=rect.right(),
-            along_y(a)..=along_y(b),
-        ),
-        Edge::Top => {
-            Rect::from_x_y_ranges(along_x(a)..=along_x(b), rect.top()..=rect.top() + thickness)
-        }
-        Edge::Bottom => Rect::from_x_y_ranges(
-            along_x(a)..=along_x(b),
-            rect.bottom() - thickness..=rect.bottom(),
-        ),
-    }
+    let ranges = (rect.x_range(), rect.y_range());
+    let (span, depth) = (edge.along(ranges), edge.across(ranges));
+    let at = |t: f32| egui::lerp(span.min..=span.max, t);
+    let across = if edge.is_far() {
+        Rangef::new(depth.max - thickness, depth.max)
+    } else {
+        Rangef::new(depth.min, depth.min + thickness)
+    };
+    let (x, y) = edge.to_xy(Rangef::new(at(a), at(b)), across);
+    Rect::from_x_y_ranges(x, y)
 }

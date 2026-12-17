@@ -1,6 +1,8 @@
 //! The part of the source monitor an output samples, in virtual desktop pixels.
 
-use super::{Insets, ResolvedOutput, capture_zone_in, content_rect, project_onto_content};
+use super::{
+    FrameRect, Insets, ResolvedOutput, capture_zone_in, content_rect, project_onto_content,
+};
 use crate::config::SegmentMapping;
 use crate::display::PxRect;
 
@@ -8,45 +10,23 @@ use crate::display::PxRect;
 /// the bars `insets`.
 pub fn zone_rect(output: &ResolvedOutput, insets: Insets) -> PxRect {
     let src = &output.source.rect;
-    let (width, height) = src.size_u32();
-    let content = content_rect(width, height, insets);
-    let (x0, y0, x1, y1) =
-        capture_zone_in(content, output.config.source_edge, output.zone_depth_px);
-    let mut rect = PxRect {
-        left: src.left + x0 as i32,
-        top: src.top + y0 as i32,
-        right: src.left + x1 as i32,
-        bottom: src.top + y1 as i32,
-    };
-    // Segments of a stretched output span the picture, of an aligned one the shared border.
-    let (from, to) = output.segments.source;
-    let aligned = output.config.mapping == SegmentMapping::Aligned;
-    if output.config.source_edge.is_vertical() {
-        let (a, b) = if aligned {
-            (
-                project_onto_content(from, height, content.1, content.3 - content.1),
-                project_onto_content(to, height, content.1, content.3 - content.1),
-            )
-        } else {
-            (0.0, 1.0)
+    let size = src.size_u32();
+    let content = content_rect(size.0, size.1, insets);
+    let edge = output.config.source_edge;
+    let mut zone = capture_zone_in(content, edge, output.zone_depth_px);
+    // Segments of a stretched output span the picture, as the zone already does; those of an
+    // aligned one the shared border.
+    if output.config.mapping == SegmentMapping::Aligned {
+        let (start, end) = edge.along(content.ranges());
+        let at = |fraction| {
+            let t = project_onto_content(fraction, edge.along(size), start, end - start);
+            start + ((end - start) as f32 * t).round() as u32
         };
-        let h = (content.3 - content.1) as f32;
-        rect.top = src.top + content.1 as i32 + (h * a).round() as i32;
-        rect.bottom = src.top + content.1 as i32 + (h * b).round() as i32;
-    } else {
-        let (a, b) = if aligned {
-            (
-                project_onto_content(from, width, content.0, content.2 - content.0),
-                project_onto_content(to, width, content.0, content.2 - content.0),
-            )
-        } else {
-            (0.0, 1.0)
-        };
-        let w = (content.2 - content.0) as f32;
-        rect.left = src.left + content.0 as i32 + (w * a).round() as i32;
-        rect.right = src.left + content.0 as i32 + (w * b).round() as i32;
+        let (from, to) = output.segments.source;
+        let (x, y) = edge.to_xy((at(from), at(to)), edge.across(zone.ranges()));
+        zone = FrameRect::from_ranges(x, y);
     }
-    rect
+    zone.to_px().translated(src.left, src.top)
 }
 
 #[cfg(test)]

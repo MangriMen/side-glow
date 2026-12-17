@@ -285,6 +285,31 @@ impl Edge {
     pub fn is_vertical(self) -> bool {
         matches!(self, Self::Left | Self::Right)
     }
+
+    /// Right and bottom edges lie at the end of the axis across them, so the depth there is
+    /// counted back from the end.
+    pub fn is_far(self) -> bool {
+        matches!(self, Self::Right | Self::Bottom)
+    }
+
+    /// Of an `(x, y)` pair, the part that runs along this edge: y for left and right.
+    pub fn along<T>(self, (x, y): (T, T)) -> T {
+        if self.is_vertical() { y } else { x }
+    }
+
+    /// Of an `(x, y)` pair, the part across this edge, its depth: x for left and right.
+    pub fn across<T>(self, (x, y): (T, T)) -> T {
+        if self.is_vertical() { x } else { y }
+    }
+
+    /// The `(x, y)` pair of what lies `along` and `across` this edge; inverse of the two above.
+    pub fn to_xy<T>(self, along: T, across: T) -> (T, T) {
+        if self.is_vertical() {
+            (across, along)
+        } else {
+            (along, across)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,6 +354,8 @@ pub struct MonitorId {
 }
 
 impl MonitorId {
+    /// Whether a saved id and the id of a connected monitor name the same monitor. Two
+    /// connected monitors are compared with `MonitorInfo::is_same_monitor`.
     pub fn matches(&self, other: &MonitorId) -> bool {
         if !self.device_path.is_empty() && !other.device_path.is_empty() {
             return self.device_path == other.device_path;
@@ -500,6 +527,22 @@ mod tests {
     fn edge_index_is_the_position_in_all() {
         for (i, edge) in Edge::ALL.into_iter().enumerate() {
             assert_eq!(edge.index(), i);
+        }
+    }
+
+    #[test]
+    fn edges_split_a_pair_into_along_and_across() {
+        let xy = ("x", "y");
+        for (edge, along, far) in [
+            (Edge::Left, "y", false),
+            (Edge::Right, "y", true),
+            (Edge::Top, "x", false),
+            (Edge::Bottom, "x", true),
+        ] {
+            assert_eq!(edge.along(xy), along, "{edge:?}");
+            assert_ne!(edge.across(xy), along, "{edge:?}");
+            assert_eq!(edge.to_xy(edge.along(xy), edge.across(xy)), xy, "{edge:?}");
+            assert_eq!(edge.is_far(), far, "{edge:?}");
         }
     }
 

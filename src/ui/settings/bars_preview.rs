@@ -1,7 +1,7 @@
 //! A scheme of a source monitor with its black bars, drawn under the bar settings.
 
 use crate::config::{BlackBarsConfig, BlackBarsMode, Cutout};
-use crate::display::layout::{Insets, content_rect};
+use crate::display::layout::{FrameRect, Insets, content_rect};
 use crate::i18n::{Key, tr, tr_args};
 use crate::ui::geometry::cutout_in_window;
 use eframe::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke};
@@ -228,7 +228,13 @@ fn scheme(
     cutout: Option<&mut Cutout>,
 ) {
     let (width, height) = source.size;
-    let (x0, y0, x1, y1) = content_rect(width, height, source.insets);
+    let content = content_rect(width, height, source.insets);
+    let FrameRect {
+        left: x0,
+        top: y0,
+        right: x1,
+        bottom: y1,
+    } = content;
     let aspect = width as f32 / height as f32;
     let (mut w, mut h) = (MAX_HEIGHT * aspect, MAX_HEIGHT);
     if w > ui.available_width() {
@@ -251,7 +257,7 @@ fn scheme(
     let visuals = ui.visuals();
     painter.rect_filled(frame, 2.0, BAR_FILL);
     painter.rect_filled(picture, 0.0, visuals.selection.bg_fill);
-    let has_bars = (x0, y0, x1, y1) != (0, 0, width, height);
+    let has_bars = content != FrameRect::whole(width, height);
     if has_bars {
         painter.rect_stroke(
             picture,
