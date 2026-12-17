@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GWL_EXSTYLE, GetWindowDisplayAffinity, GetWindowLongPtrW, GetWindowRect,
     GetWindowThreadProcessId, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
-    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_NCCALCSIZE, WS_EX_NOACTIVATE,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT, WS_EX_NOACTIVATE,
 };
 use windows::core::HSTRING;
 
@@ -467,7 +467,13 @@ fn keep_client_area(hwnd: HWND, title: &str) {
 }
 
 /// Runs before winit's own procedure: the window has no frame, so its client area is all
-/// of it.
+/// of it, and no frame is ever painted.
+///
+/// The window keeps `WS_CAPTION` (winit hides the frame through `WM_NCCALCSIZE`), and DWM
+/// does not draw the frame (`DWMNCRP_DISABLED`, see `tune_window`). So when winit changes the
+/// style (click-through, on a backing switch or a hover fade) and refreshes the frame, the
+/// default procedure paints a classic caption and border into the window itself. It lies
+/// under the swapchain and shows wherever the glow is transparent.
 unsafe extern "system" fn no_inset_proc(
     hwnd: HWND,
     msg: u32,
@@ -476,10 +482,14 @@ unsafe extern "system" fn no_inset_proc(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
-    if msg == WM_NCCALCSIZE && wparam.0 != 0 {
-        return LRESULT(0);
+    match msg {
+        WM_NCCALCSIZE if wparam.0 != 0 => LRESULT(0),
+        WM_NCPAINT => LRESULT(0),
+        // winit tracks the activation, so the message goes on; -1 tells the default
+        // procedure not to paint the caption for it.
+        WM_NCACTIVATE => unsafe { DefSubclassProc(hwnd, msg, wparam, LPARAM(-1)) },
+        _ => unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
     }
-    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
 /// The top-level window with this title that belongs to this process.
