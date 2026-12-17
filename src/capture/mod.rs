@@ -32,6 +32,8 @@ const ERROR_RETRY_MAX: Duration = Duration::from_secs(120);
 const HEALTHY_RUN: Duration = Duration::from_secs(30);
 /// How often to look whether a session that is ending by itself has ended.
 const ENDING_RECHECK: Duration = Duration::from_millis(100);
+/// A session that is still ending after this long is left to stop in the background.
+const ENDING_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Forces the software frame limiter on Windows builds that have MinUpdateInterval, for
 /// testing the path older builds take.
@@ -180,6 +182,8 @@ struct Session {
     /// Set by the running capture when it ends by itself. A new one for every start, so a
     /// capture that is being stopped can't mark the next one.
     ended: Arc<AtomicBool>,
+    /// When `sync` first saw the running capture ending by itself.
+    ending_since: Option<Instant>,
     /// FPS the running session was started with (its MinUpdateInterval).
     session_fps: u32,
     /// Whether the OS limits the frame rate of the running session. Without it the live
@@ -270,6 +274,7 @@ impl CaptureService {
                     plan: Arc::new(Mutex::new(Arc::new(plan.clone()))),
                     control: None,
                     ended: Arc::default(),
+                    ending_since: None,
                     session_fps: plan.target_fps,
                     os_throttled: false,
                     seen_fps: plan.target_fps,
@@ -287,7 +292,19 @@ impl CaptureService {
             }
 
             if let Some(control) = session.control.take_if(|c| c.is_finished()) {
-                session.on_finished(control, now);
+                let error = match control.wait() {
+                    Ok(()) => "capture stopped".to_owned(),
+                    Err(err) => err.to_string(),
+                };
+                session.on_ended(error, now);
+            } else if session.is_ending() {
+                let since = *session.ending_since.get_or_insert(now);
+                if now.duration_since(since) >= ENDING_TIMEOUT {
+                    // Stuck on the way out (a GPU reset can do that): stop it off this
+                    // thread and start anew, as if it had ended.
+                    session.stop(&mut self.stopper);
+                    session.on_ended("capture did not stop".to_owned(), now);
+                }
             }
 
             // Only a running session is restarted for a new FPS; a failed one is already
@@ -373,17 +390,17 @@ impl Session {
     /// When `sync` must look at this session again: for a pending start, or to notice the
     /// end of a capture that said it is ending by itself while its thread still runs.
     fn next_wake(&self, now: Instant) -> Option<Instant> {
-        let ending = self.control.is_some() && self.ended.load(Ordering::Acquire);
-        let recheck = ending.then_some(now + ENDING_RECHECK);
+        let recheck = self.is_ending().then_some(now + ENDING_RECHECK);
         self.restart_at.into_iter().chain(recheck).min()
     }
 
-    /// The capture thread ended on its own: schedule a start, later after repeated failures.
-    fn on_finished(&mut self, control: CaptureControl<ZoneCapture, anyhow::Error>, now: Instant) {
-        let error = match control.wait() {
-            Ok(()) => "capture stopped".to_owned(),
-            Err(err) => err.to_string(),
-        };
+    /// The capture said it is ending by itself, and its thread hasn't ended yet.
+    fn is_ending(&self) -> bool {
+        self.control.is_some() && self.ended.load(Ordering::Acquire)
+    }
+
+    /// The capture ended on its own: schedule a start, later after repeated failures.
+    fn on_ended(&mut self, error: String, now: Instant) {
         if self.error.as_deref() != Some(&error) {
             log::warn!("capture of {} ended: {error}", self.name);
         }
@@ -404,6 +421,7 @@ impl Session {
 
         let plan = self.plan.lock().clone();
         self.ended = Arc::default();
+        self.ending_since = None;
         let monitor = Monitor::from_raw_hmonitor(plan.monitor.handle as *mut std::ffi::c_void);
         let os_throttled = std::env::var_os(SOFT_THROTTLE_ENV).is_none()
             && GraphicsCaptureApi::is_minimum_update_interval_supported().unwrap_or(false);
