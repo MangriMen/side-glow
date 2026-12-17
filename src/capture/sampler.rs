@@ -3,6 +3,7 @@
 use super::average::{ChannelOrder, Pixels, average_segments};
 use super::bars::{LINES, extract_columns, extract_rows, line_position};
 use crate::colors::Rgb;
+use crate::display::layout::FrameRect;
 use anyhow::{Context as _, Result};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BOX, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
@@ -98,9 +99,6 @@ impl Staging {
     }
 }
 
-/// A capture zone inside the frame: `(x0, y0, x1, y1)`, end-exclusive.
-pub type Zone = (u32, u32, u32, u32);
-
 /// A CPU-readable texture of the given size, kept in `slot` and replaced when the size or the
 /// format changes.
 fn ensure_staging<'a>(
@@ -150,20 +148,24 @@ impl ZoneSampler {
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
         frame: &FrameTexture,
-        zone: Zone,
+        zone: FrameRect,
         spans: Vec<(f32, f32)>,
     ) -> Result<()> {
         self.copied = None;
-        let (x0, y0, x1, y1) = zone;
-        let (width, height) = (x1 - x0, y1 - y0);
-        let staging = ensure_staging(&mut self.staging, device, width, height, frame.format)?;
+        let staging = ensure_staging(
+            &mut self.staging,
+            device,
+            zone.width(),
+            zone.height(),
+            frame.format,
+        )?;
 
         let region = D3D11_BOX {
-            left: x0,
-            top: y0,
+            left: zone.left,
+            top: zone.top,
             front: 0,
-            right: x1,
-            bottom: y1,
+            right: zone.right,
+            bottom: zone.bottom,
             back: 1,
         };
         unsafe {

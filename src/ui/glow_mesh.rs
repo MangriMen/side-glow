@@ -51,17 +51,17 @@ fn grid_hole(shape: &MeshShape, hole: Rect) -> Option<GridHole> {
     let (w, h) = (rect.width(), rect.height());
     let x = |v: f32| (v - rect.left()) / w;
     let y = |v: f32| (v - rect.top()) / h;
-    let along = if shape.anchor.is_vertical() {
-        (y(cut.top()), y(cut.bottom()))
+    let fractions = (
+        (x(cut.left()), x(cut.right())),
+        (y(cut.top()), y(cut.bottom())),
+    );
+    let along = shape.anchor.along(fractions);
+    // Seen from a far anchor, the far side of the cut is the near one.
+    let (near, far) = shape.anchor.across(fractions);
+    let dist = if shape.anchor.is_far() {
+        (1.0 - far, 1.0 - near)
     } else {
-        (x(cut.left()), x(cut.right()))
-    };
-    // The far side of the rect is reached from the anchor, so there the order flips.
-    let dist = match shape.anchor {
-        Edge::Left => (x(cut.left()), x(cut.right())),
-        Edge::Right => (1.0 - x(cut.right()), 1.0 - x(cut.left())),
-        Edge::Top => (y(cut.top()), y(cut.bottom())),
-        Edge::Bottom => (1.0 - y(cut.bottom()), 1.0 - y(cut.top())),
+        (near, far)
     };
     let thin = |r: (f32, f32)| r.1 - r.0 <= LINE_EPS;
     (!thin(along) && !thin(dist)).then_some(GridHole { along, dist })
@@ -159,20 +159,19 @@ pub fn glow_mesh(shape: &MeshShape, colors: &[Rgb], look: &MeshLook) -> Mesh {
     anchors.push((1.0, colors[count - 1]));
     let mut rows = densify_rows(&anchors);
 
-    let along_y = shape.anchor.is_vertical();
-    let reach = if along_y { rect.width() } else { rect.height() };
+    let anchor = shape.anchor;
+    let reach = anchor.across((rect.width(), rect.height()));
+    let ranges = (rect.x_range(), rect.y_range());
+    let (span, depth) = (anchor.along(ranges), anchor.across(ranges));
     let point = |along: f32, dist: f32| -> Pos2 {
-        let a = if along_y {
-            egui::lerp(rect.top()..=rect.bottom(), along)
+        let a = egui::lerp(span.min..=span.max, along);
+        let d = if anchor.is_far() {
+            depth.max - dist
         } else {
-            egui::lerp(rect.left()..=rect.right(), along)
+            depth.min + dist
         };
-        match shape.anchor {
-            Edge::Left => egui::pos2(rect.left() + dist, a),
-            Edge::Right => egui::pos2(rect.right() - dist, a),
-            Edge::Top => egui::pos2(a, rect.top() + dist),
-            Edge::Bottom => egui::pos2(a, rect.bottom() - dist),
-        }
+        let (x, y) = anchor.to_xy(a, d);
+        egui::pos2(x, y)
     };
 
     // Distance across the depth as a fraction, and the intensity there.

@@ -8,7 +8,7 @@ use crate::colors::SourceId;
 use crate::config::{BlackBarsMode, CaptureConfig, Config, Cutout, Edge};
 use crate::display::PxRect;
 use crate::display::layout::{
-    Insets, PreviewGroup, bar_rects, capture_zone_in, content_rect, zone_rect,
+    FrameRect, Insets, PreviewGroup, bar_rects, capture_zone_in, content_rect, zone_rect,
 };
 use crate::i18n::{self, Key, Lang, tr, tr_args};
 use eframe::egui::{
@@ -64,18 +64,10 @@ pub fn bars_sampling(
     let content = content_rect(size.0, size.1, insets);
     let zones = Edge::ALL
         .into_iter()
-        .map(|edge| {
-            let (x0, y0, x1, y1) = capture_zone_in(content, edge, capture.zone_depth_px);
-            ZoneSpec {
-                rect: PxRect {
-                    left: x0 as i32,
-                    top: y0 as i32,
-                    right: x1 as i32,
-                    bottom: y1 as i32,
-                },
-                segments: capture.segments,
-                edge,
-            }
+        .map(|edge| ZoneSpec {
+            rect: capture_zone_in(content, edge, capture.zone_depth_px).to_px(),
+            segments: capture.segments,
+            edge,
         })
         .collect();
     Sampling {
@@ -216,17 +208,17 @@ fn paint(ui: &egui::Ui, spec: &PreviewSpec) {
     // Pixels of the monitor as points in this window, whatever its scale is now.
     let to_pt = |rect: PxRect| rect_in_window(monitor, size, rect);
     let (width, height) = (size.0 as i32, size.1 as i32);
-    let (cx0, cy0, cx1, cy1) = content_rect(size.0, size.1, spec.insets);
-    let (cx0, cy0, cx1, cy1) = (cx0 as i32, cy0 as i32, cx1 as i32, cy1 as i32);
-    let picture = PxRect {
+    let content = content_rect(size.0, size.1, spec.insets);
+    let picture = content.to_px();
+    let PxRect {
         left: cx0,
         top: cy0,
         right: cx1,
         bottom: cy1,
-    };
+    } = picture;
 
     // The picture and what was cut off around it.
-    let has_bars = (cx0, cy0, cx1, cy1) != (0, 0, width, height);
+    let has_bars = content != FrameRect::whole(size.0, size.1);
     if has_bars {
         let c = to_pt(picture);
         let outline = [
@@ -392,11 +384,7 @@ fn paint(ui: &egui::Ui, spec: &PreviewSpec) {
 
 /// The thickness of an area across its edge.
 fn depth(zone: &ZoneSpec) -> i32 {
-    if zone.edge.is_vertical() {
-        zone.rect.width()
-    } else {
-        zone.rect.height()
-    }
+    zone.edge.across((zone.rect.width(), zone.rect.height()))
 }
 
 /// The lines between the segments of an area.
