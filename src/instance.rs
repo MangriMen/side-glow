@@ -61,17 +61,27 @@ pub fn acquire() -> Instance {
     Instance::Primary(Primary { show_event })
 }
 
+/// The log belongs to the running instance, so a failure is shown in a message box: without
+/// it, the second start would silently do nothing.
 fn ask_to_show_settings() {
     // The running instance is in the background; without this, Windows would keep its
-    // settings window from taking focus.
+    // settings window from taking focus. A failure only costs the focus.
     // SAFETY: no pointers involved.
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     // SAFETY: the name is a valid wide string; the handle is closed right after use.
-    unsafe {
-        if let Ok(event) = OpenEventW(EVENT_MODIFY_STATE, false, w!(r"Local\SideGlow.Show")) {
-            let _ = SetEvent(event);
+    let signaled = unsafe {
+        OpenEventW(EVENT_MODIFY_STATE, false, w!(r"Local\SideGlow.Show")).and_then(|event| {
+            let signaled = SetEvent(event);
             let _ = CloseHandle(event);
-        }
+            signaled
+        })
+    };
+    if let Err(err) = signaled {
+        crate::i18n::init();
+        crate::error_dialog::show(&crate::i18n::tr_args(
+            crate::i18n::Key::ErrorAlreadyRunning,
+            &[("error", &err)],
+        ));
     }
 }
 

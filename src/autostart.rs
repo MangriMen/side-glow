@@ -2,7 +2,7 @@
 //! source of truth, not the config, because Task Manager and other tools change it too.
 
 use anyhow::{Context as _, Result, bail};
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
     RegSetKeyValueW,
@@ -26,7 +26,11 @@ pub fn set_enabled(enabled: bool) -> Result<()> {
         write_command(&command)?;
         // Forget a "disabled" mark from Task Manager, or the new value would be ignored.
         // SAFETY: the key and value names are valid wide string literals.
-        let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED_KEY, VALUE) };
+        let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED_KEY, VALUE) };
+        // Usually there is no such mark.
+        if status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND {
+            log::warn!("cannot clear the Task Manager startup mark ({status:?})");
+        }
     } else {
         // SAFETY: as above.
         let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, VALUE) };

@@ -7,6 +7,7 @@ use crate::glow::SourceId;
 use crate::glow::bus::{ColorBus, SourceBars};
 use parking_lot::{Condvar, Mutex};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext, ID3D11Multithread};
 use windows::core::Interface as _;
@@ -56,6 +57,39 @@ impl FrameLimiter {
     }
 }
 
+/// A warning that can repeat on every frame is logged at most this often.
+const WARN_PERIOD: Duration = Duration::from_secs(60);
+
+/// Keeps a warning that repeats from flooding the log.
+#[derive(Debug, Default)]
+struct RepeatedWarning {
+    last: Option<Instant>,
+    skipped: u32,
+}
+
+impl RepeatedWarning {
+    /// Whether to log the warning now; if so, how many were skipped since the last one.
+    fn report(&mut self, now: Instant) -> Option<u32> {
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < WARN_PERIOD)
+        {
+            self.skipped += 1;
+            return None;
+        }
+        self.last = Some(now);
+        Some(std::mem::take(&mut self.skipped))
+    }
+
+    fn warn(&mut self, now: Instant, message: std::fmt::Arguments) {
+        match self.report(now) {
+            Some(0) => log::warn!("{message}"),
+            Some(skipped) => log::warn!("{message} ({skipped} more since the last report)"),
+            None => {}
+        }
+    }
+}
+
 pub struct CaptureFlags {
     /// Updated live by the UI; read once per frame.
     pub plan: Arc<Mutex<Arc<SourcePlan>>>,
@@ -64,6 +98,8 @@ pub struct CaptureFlags {
     pub session_fps: u32,
     /// Whether the OS limits the frame rate (MinUpdateInterval) for this session.
     pub os_throttled: bool,
+    /// Set when the session is about to end by itself; see [`ZoneCapture::end`].
+    pub ended: Arc<AtomicBool>,
 }
 
 /// What the capture callback and the late-frame thread share. The D3D11 immediate context
@@ -91,6 +127,8 @@ struct State {
     /// A frame that was copied but not read back because of the frame limiter.
     pending: Option<Pending>,
     closed: bool,
+    strip_warning: RepeatedWarning,
+    late_warning: RepeatedWarning,
 }
 
 struct Pending {
@@ -108,6 +146,7 @@ impl Shared {
             strips,
             bars,
             last_strips,
+            strip_warning,
             ..
         } = state;
         for (zone, sampler) in plan.zones.iter().zip(samplers) {
@@ -125,7 +164,10 @@ impl Shared {
                     bars.update(detect(&lines.columns, &lines.rows, &plan.bars), now);
                 }
                 Ok(None) => {}
-                Err(err) => log::warn!("failed to read the lines for black bars: {err:#}"),
+                Err(err) => strip_warning.warn(
+                    now,
+                    format_args!("failed to read the lines for black bars: {err:#}"),
+                ),
             }
         }
         Ok(())
@@ -152,9 +194,22 @@ impl Shared {
             let pending = state.pending.take().expect("checked above");
             state.limiter.occupy(pending.due, pending.interval);
             if let Err(err) = self.read_and_publish(&mut state, &pending.plan) {
-                log::warn!("failed to read a late frame: {err:#}");
+                state.late_warning.warn(
+                    Instant::now(),
+                    format_args!("failed to read a late frame: {err:#}"),
+                );
             }
         }
+    }
+
+    /// Stops the late-frame thread; it ends after the frame it may be reading now.
+    fn close(&self) {
+        {
+            let mut state = self.state.lock();
+            state.closed = true;
+            state.pending = None;
+        }
+        self.wake.notify_all();
     }
 }
 
@@ -166,6 +221,7 @@ pub struct ZoneCapture {
     session_fps: u32,
     os_throttled: bool,
     device: ID3D11Device,
+    ended: Arc<AtomicBool>,
 }
 
 impl GraphicsCaptureApiHandler for ZoneCapture {
@@ -175,9 +231,10 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
         // The context is used from the capture thread and the late-frame thread, one at a
         // time under a lock; this also guards against the capture API using it meanwhile.
-        if let Ok(multithread) = ctx.device.cast::<ID3D11Multithread>() {
-            // SAFETY: plain COM call on a live interface.
-            let _ = unsafe { multithread.SetMultithreadProtected(true) };
+        match ctx.device.cast::<ID3D11Multithread>() {
+            // SAFETY: plain COM call on a live interface. It returns the previous setting.
+            Ok(multithread) => _ = unsafe { multithread.SetMultithreadProtected(true) },
+            Err(err) => log::warn!("the capture device has no multithread protection: {err}"),
         }
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
@@ -190,6 +247,8 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
                 limiter: FrameLimiter::default(),
                 pending: None,
                 closed: false,
+                strip_warning: RepeatedWarning::default(),
+                late_warning: RepeatedWarning::default(),
             }),
             wake: Condvar::new(),
             bus: ctx.flags.bus,
@@ -207,6 +266,7 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
             session_fps: ctx.flags.session_fps,
             os_throttled: ctx.flags.os_throttled,
             device: ctx.device,
+            ended: ctx.flags.ended,
         })
     }
 
@@ -215,6 +275,39 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
         frame: &mut Frame,
         _control: InternalCaptureControl,
     ) -> Result<(), Self::Error> {
+        // An error ends the session.
+        let result = self.sample_frame(frame);
+        if result.is_err() {
+            self.end();
+        }
+        result
+    }
+
+    fn on_closed(&mut self) -> Result<(), Self::Error> {
+        log::info!("capture item closed");
+        self.end();
+        Ok(())
+    }
+}
+
+impl ZoneCapture {
+    /// The session ends by itself: the capture thread quits right after this callback.
+    ///
+    /// Tells the UI, which would otherwise not notice on a still screen: dropping this
+    /// handler can't do it, since the UI holds the handler until it has noticed. The thread
+    /// is still running when the UI wakes, so the flag makes it look again until it ends.
+    fn end(&self) {
+        self.ended.store(true, Ordering::Release);
+        self.shared.close();
+        self.shared.bus.wake();
+    }
+
+    fn sample_frame(&mut self, frame: &mut Frame) -> anyhow::Result<()> {
+        let (width, height) = (frame.width(), frame.height());
+        // Nothing to sample, and an empty texture can't be created to copy it.
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
         let plan = self.plan.lock().clone();
 
         // The OS already delivers frames at the session's FPS where MinUpdateInterval is
@@ -225,7 +318,6 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
         let interval = Duration::from_secs(1) / plan.target_fps.max(1);
 
         let texture = frame.as_raw_texture();
-        let (width, height) = (frame.width(), frame.height());
         let mut state = self.shared.state.lock();
         let now = Instant::now();
         let accepted = !limited || state.limiter.accept(now, interval);
@@ -299,27 +391,14 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
         }
         Ok(())
     }
-
-    fn on_closed(&mut self) -> Result<(), Self::Error> {
-        log::info!("capture item closed");
-        Ok(())
-    }
 }
 
 impl Drop for ZoneCapture {
     fn drop(&mut self) {
-        {
-            let mut state = self.shared.state.lock();
-            state.closed = true;
-            state.pending = None;
-        }
-        self.shared.wake.notify_all();
+        self.shared.close();
         if let Some(thread) = self.late_frames.take() {
             let _ = thread.join();
         }
-        // A capture that ends by itself (driver reset, lost device) is noticed and restarted
-        // by the next pass of the UI, which nothing else would trigger on a still screen.
-        self.shared.bus.wake();
     }
 }
 
@@ -374,6 +453,18 @@ mod tests {
         // The next 60 Hz frame (33.3 ms) belongs to the slot at 40 ms: dropped.
         assert!(!limiter.accept(start + Duration::from_micros(33_300), interval));
         assert!(limiter.accept(start + Duration::from_micros(50_000), interval));
+    }
+
+    #[test]
+    fn a_repeated_warning_is_logged_once_per_period_with_the_skipped_count() {
+        let start = Instant::now();
+        let mut warning = RepeatedWarning::default();
+        assert_eq!(warning.report(start), Some(0));
+        assert_eq!(warning.report(start + Duration::from_millis(250)), None);
+        assert_eq!(warning.report(start + WARN_PERIOD / 2), None);
+        // The period counts from the last report, not from the last skipped one.
+        assert_eq!(warning.report(start + WARN_PERIOD), Some(2));
+        assert_eq!(warning.report(start + WARN_PERIOD * 3), Some(0));
     }
 
     #[test]

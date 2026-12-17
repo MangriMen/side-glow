@@ -13,6 +13,7 @@ use handler::{CaptureFlags, ZoneCapture};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows_capture::capture::{CaptureControl, GraphicsCaptureApiHandler};
 use windows_capture::graphics_capture_api::GraphicsCaptureApi;
@@ -29,6 +30,8 @@ const ERROR_RETRY_DELAY: Duration = Duration::from_secs(3);
 const ERROR_RETRY_MAX: Duration = Duration::from_secs(120);
 /// A session that ran this long before ending didn't fail on startup.
 const HEALTHY_RUN: Duration = Duration::from_secs(30);
+/// How often to look whether a session that is ending by itself has ended.
+const ENDING_RECHECK: Duration = Duration::from_millis(100);
 
 /// Forces the software frame limiter on Windows builds that have MinUpdateInterval, for
 /// testing the path older builds take.
@@ -174,6 +177,9 @@ struct Session {
     name: String,
     plan: Arc<Mutex<Arc<SourcePlan>>>,
     control: Option<CaptureControl<ZoneCapture, anyhow::Error>>,
+    /// Set by the running capture when it ends by itself. A new one for every start, so a
+    /// capture that is being stopped can't mark the next one.
+    ended: Arc<AtomicBool>,
     /// FPS the running session was started with (its MinUpdateInterval).
     session_fps: u32,
     /// Whether the OS limits the frame rate of the running session. Without it the live
@@ -263,6 +269,7 @@ impl CaptureService {
                     name: plan.monitor.id.display_name().to_owned(),
                     plan: Arc::new(Mutex::new(Arc::new(plan.clone()))),
                     control: None,
+                    ended: Arc::default(),
                     session_fps: plan.target_fps,
                     os_throttled: false,
                     seen_fps: plan.target_fps,
@@ -272,12 +279,15 @@ impl CaptureService {
                     started_at: None,
                 });
 
-            if **session.plan.lock() != *plan {
-                *session.plan.lock() = Arc::new(plan.clone());
+            {
+                let mut current = session.plan.lock();
+                if **current != *plan {
+                    *current = Arc::new(plan.clone());
+                }
             }
 
-            if session.control.as_ref().is_some_and(|c| c.is_finished()) {
-                session.on_finished(now);
+            if let Some(control) = session.control.take_if(|c| c.is_finished()) {
+                session.on_finished(control, now);
             }
 
             // Only a running session is restarted for a new FPS; a failed one is already
@@ -307,7 +317,12 @@ impl CaptureService {
             }
         }
 
-        let next = self.sessions.values().filter_map(|s| s.restart_at).min()?;
+        let next = self
+            .sessions
+            .values()
+            .flat_map(|s| [s.restart_at, s.is_ending().then_some(now + ENDING_RECHECK)])
+            .flatten()
+            .min()?;
         Some(
             next.saturating_duration_since(now)
                 .max(Duration::from_millis(16)),
@@ -356,9 +371,13 @@ impl Session {
         }
     }
 
+    /// The capture said it is ending by itself, and its thread hasn't ended yet.
+    fn is_ending(&self) -> bool {
+        self.control.is_some() && self.ended.load(Ordering::Acquire)
+    }
+
     /// The capture thread ended on its own: schedule a start, later after repeated failures.
-    fn on_finished(&mut self, now: Instant) {
-        let control = self.control.take().expect("the caller checked it");
+    fn on_finished(&mut self, control: CaptureControl<ZoneCapture, anyhow::Error>, now: Instant) {
         let error = match control.wait() {
             Ok(()) => "capture stopped".to_owned(),
             Err(err) => err.to_string(),
@@ -382,6 +401,7 @@ impl Session {
         self.restart_at = None;
 
         let plan = self.plan.lock().clone();
+        self.ended = Arc::default();
         let monitor = Monitor::from_raw_hmonitor(plan.monitor.handle as *mut std::ffi::c_void);
         let os_throttled = std::env::var_os(SOFT_THROTTLE_ENV).is_none()
             && GraphicsCaptureApi::is_minimum_update_interval_supported().unwrap_or(false);
@@ -403,6 +423,7 @@ impl Session {
                 bus: bus.clone(),
                 session_fps: plan.target_fps,
                 os_throttled,
+                ended: self.ended.clone(),
             },
         );
 
