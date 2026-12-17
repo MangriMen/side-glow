@@ -33,17 +33,22 @@ pub enum OverlayKind {
 /// glow shown on a captured monitor would feed back into the colors that are sampled.
 static HIDE_GLOW: AtomicBool = AtomicBool::new(true);
 static HIDE_PREVIEW: AtomicBool = AtomicBool::new(true);
-/// Never changed: the glow on the bars lies on the captured monitor itself, and Auto would
-/// see it in the bars (and so lose them, and the glow with them, and find them again...).
-static HIDE_BARS: AtomicBool = AtomicBool::new(true);
 
 impl OverlayKind {
-    fn hide_flag(self) -> &'static AtomicBool {
+    fn hide_flag(self) -> Option<&'static AtomicBool> {
         match self {
-            Self::Glow => &HIDE_GLOW,
-            Self::ZonePreview => &HIDE_PREVIEW,
-            Self::BarsGlow => &HIDE_BARS,
+            Self::Glow => Some(&HIDE_GLOW),
+            Self::ZonePreview => Some(&HIDE_PREVIEW),
+            // Always hidden: the glow on the bars lies on the captured monitor itself, and
+            // Auto would see it in the bars (and so lose them, and the glow with them, and
+            // find them again...).
+            Self::BarsGlow => None,
         }
+    }
+
+    fn hidden_from_capture(self) -> bool {
+        self.hide_flag()
+            .is_none_or(|flag| flag.load(Ordering::Relaxed))
     }
 
     /// Such a window is not shown before it is excluded from the capture, and its window is
@@ -54,8 +59,10 @@ impl OverlayKind {
 }
 
 /// Returns whether the setting changed, in which case the overlays need a pass to apply it.
+/// The glow on the bars is always hidden, whatever `hide` says.
 pub fn set_hide_from_capture(kind: OverlayKind, hide: bool) -> bool {
-    kind.hide_flag().swap(hide, Ordering::Relaxed) != hide
+    kind.hide_flag()
+        .is_some_and(|flag| flag.swap(hide, Ordering::Relaxed) != hide)
 }
 
 /// Tells DWM not to draw an accent border, matching `DWMWA_COLOR_NONE` in the Win32 headers
@@ -147,7 +154,7 @@ impl OverlayState {
             return false;
         }
         let mut actual = RECT::default();
-        if unsafe { GetWindowRect(hwnd, &mut actual) }.is_err() {
+        if unsafe { GetWindowRect(hwnd, &raw mut actual) }.is_err() {
             return false;
         }
         let close = |a: i32, b: i32| (a - b).abs() <= 1;
@@ -206,6 +213,7 @@ impl OverlayState {
     /// `no_activate`: a click on the window must not take the focus from the window below.
     /// `passthrough`: whether the window is click-through, as in `overlay_builder`; it is
     /// only needed here to know when to look at the `no_activate` bit again.
+    #[expect(clippy::too_many_lines, reason = "split in stage 9 of the refactor")]
     pub fn update(
         &mut self,
         ctx: &egui::Context,
@@ -254,7 +262,7 @@ impl OverlayState {
             self.tuned = self.hwnd.is_some();
         }
         if let Some(hwnd) = self.hwnd {
-            let hide = kind.hide_flag().load(Ordering::Relaxed);
+            let hide = kind.hidden_from_capture();
             if self.hidden != Some(hide) {
                 let applied =
                     apply_capture_exclusion(HWND(hwnd as *mut std::ffi::c_void), title, hide);
@@ -360,7 +368,7 @@ fn apply_capture_exclusion(hwnd: HWND, title: &str, hide: bool) -> bool {
         return false;
     }
     let mut actual = 0u32;
-    unsafe { GetWindowDisplayAffinity(hwnd, &mut actual) }.is_ok() && actual == affinity.0
+    unsafe { GetWindowDisplayAffinity(hwnd, &raw mut actual) }.is_ok() && actual == affinity.0
 }
 
 /// Makes `WS_EX_NOACTIVATE` match `wanted`; returns whether the style had to be changed.
@@ -482,7 +490,7 @@ fn find_own_window(title: &str) -> Option<HWND> {
     // Every window with the title is looked at; another program may use the same one.
     while let Ok(hwnd) = unsafe { FindWindowExW(None, after, None, &title) } {
         let mut pid = 0;
-        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) };
         if pid == own_pid {
             return Some(hwnd);
         }

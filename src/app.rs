@@ -2,7 +2,7 @@ use crate::autostart;
 use crate::capture::{CaptureService, add_bars_zones, plan_sources};
 use crate::config::store::ConfigStore;
 use crate::config::{Config, MonitorId, OutputKey};
-use crate::display::layout::{self, ResolvedOutput, source_insets};
+use crate::display::layout::{self, ResolvedOutput};
 use crate::display::{self, MonitorInfo};
 use crate::glow::bus::ColorBus;
 use crate::glow::{SourceId, ZoneKey, glow_viewport_id};
@@ -312,12 +312,11 @@ impl SideGlowApp {
         if self.config.show_zone_preview {
             for group in layout::preview_groups(active, &bars_sources) {
                 let id = SourceId::of(group.source);
-                let size = (
-                    group.source.rect.width().max(0) as u32,
-                    group.source.rect.height().max(0) as u32,
+                let insets = self.bus.source_insets(
+                    id,
+                    &self.config.capture.black_bars,
+                    group.source.rect.size_u32(),
                 );
-                let reported = self.bus.bars(id).map(|b| (b.insets, b.frame));
-                let insets = source_insets(&self.config.capture.black_bars, size, reported);
                 let spec = PreviewSpec::new(&group, insets, &self.config);
                 let preview = match self.previews.remove(&id) {
                     Some(mut preview) => {
@@ -374,7 +373,7 @@ impl eframe::App for SideGlowApp {
             .show(ui, |ui| {
                 settings::show(
                     ui,
-                    SettingsView {
+                    &mut SettingsView {
                         config: &mut self.config,
                         monitors: &self.monitors,
                         outputs: &self.outputs,

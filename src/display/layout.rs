@@ -414,19 +414,10 @@ pub fn preview_groups<'a>(
     groups
 }
 
-/// The bars the capture is using for the source of `output`, in the pixels of its frame
-/// (`reported`: the bars and the frame size), scaled to the monitor's rectangle if the
-/// frame is of another size. Only detected bars are taken from the capture: the others
-/// follow the settings at once, and a still screen sends no frame to report a change.
-/// Before the first frame, the static bars.
-#[cfg(test)]
-fn preview_insets(output: &ResolvedOutput, reported: Option<(Insets, (u32, u32))>) -> Insets {
-    let src = &output.source.rect;
-    let (width, height) = (src.width().max(0) as u32, src.height().max(0) as u32);
-    source_insets(&output.bars, (width, height), reported)
-}
-
-/// `preview_insets` for a monitor of `(width, height)` pixels and the bar settings `bars`.
+/// The bars the capture is using for a monitor of `size` pixels (`reported`: the bars and
+/// the frame size), scaled to the monitor's rectangle if the frame is of another size. Only
+/// detected bars are taken from the capture: the others follow the settings at once, and a
+/// still screen sends no frame to report a change. Before the first frame, the static bars.
 pub fn source_insets(
     bars: &BlackBarsConfig,
     (width, height): (u32, u32),
@@ -453,7 +444,7 @@ pub fn source_insets(
 /// the bars `insets`.
 pub fn zone_rect(output: &ResolvedOutput, insets: Insets) -> PxRect {
     let src = &output.source.rect;
-    let (width, height) = (src.width().max(0) as u32, src.height().max(0) as u32);
+    let (width, height) = src.size_u32();
     let content = content_rect(width, height, insets);
     let (x0, y0, x1, y1) =
         capture_zone_in(content, output.config.source_edge, output.zone_depth_px);
@@ -537,6 +528,11 @@ mod tests {
     use super::*;
     use crate::config::MonitorId;
     use crate::display::test_support::{center_and_right, monitor};
+
+    /// `source_insets` for the monitor of `output`.
+    fn preview_insets(output: &ResolvedOutput, reported: Option<(Insets, (u32, u32))>) -> Insets {
+        source_insets(&output.bars, output.source.rect.size_u32(), reported)
+    }
 
     #[test]
     fn manual_output_links_primary_to_another_monitor() {
@@ -1069,10 +1065,7 @@ mod tests {
         let mut output = zone_output(SegmentMapping::Stretch, auto);
         output.config.source_edge = Edge::Right;
         output.zone_depth_px = 100;
-        let (w, h) = (
-            output.source.rect.width() as u32,
-            output.source.rect.height() as u32,
-        );
+        let (w, h) = output.source.rect.size_u32();
         let found = Insets::symmetric(0, 256);
         let insets = preview_insets(&output, Some((found, (w, h))));
         assert_eq!(insets, found);

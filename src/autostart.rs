@@ -96,7 +96,7 @@ fn read_command() -> Option<String> {
             RRF_RT_REG_SZ,
             None,
             None,
-            Some(&mut bytes),
+            Some(&raw mut bytes),
         )
     };
     if status != ERROR_SUCCESS || bytes == 0 {
@@ -112,7 +112,7 @@ fn read_command() -> Option<String> {
             RRF_RT_REG_SZ,
             None,
             Some(buffer.as_mut_ptr().cast()),
-            Some(&mut bytes),
+            Some(&raw mut bytes),
         )
     };
     if status != ERROR_SUCCESS {
@@ -141,7 +141,7 @@ fn disabled_in_task_manager() -> bool {
             RRF_RT_REG_BINARY,
             None,
             Some(data.as_mut_ptr().cast()),
-            Some(&mut bytes),
+            Some(&raw mut bytes),
         )
     };
     status == ERROR_SUCCESS && disabled_by_approved_flag(&data[..(bytes as usize).min(data.len())])

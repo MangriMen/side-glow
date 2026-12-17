@@ -38,6 +38,11 @@ impl PxRect {
     pub const fn height(&self) -> i32 {
         self.bottom - self.top
     }
+
+    /// The size in pixels; an inverted rectangle has none.
+    pub fn size_u32(&self) -> (u32, u32) {
+        (self.width().max(0) as u32, self.height().max(0) as u32)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

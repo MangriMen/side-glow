@@ -75,7 +75,9 @@ fn drag_kind(pos: Pos2, cut: Rect) -> DragKind {
 }
 
 fn cursor_for(kind: DragKind) -> egui::CursorIcon {
-    use egui::CursorIcon::*;
+    use egui::CursorIcon::{
+        Crosshair, Grab, ResizeHorizontal, ResizeNeSw, ResizeNwSe, ResizeVertical,
+    };
     match kind {
         DragKind::New => Crosshair,
         DragKind::Move => Grab,
@@ -153,21 +155,10 @@ fn drag_cutout(kind: DragKind, delta: egui::Vec2, origin: Cutout, frame: Rect) -
     c.normalized()
 }
 
-/// The cutout as a rectangle of the scheme.
-fn cutout_rect(cutout: Cutout, frame: Rect) -> Rect {
-    cutout_in_window(frame, cutout)
-}
-
 /// Draws the cutout on the scheme and lets a drag draw, move or resize it.
-fn cutout_editor(
-    ui: &mut egui::Ui,
-    painter: &Painter,
-    frame: Rect,
-    id: egui::Id,
-    cutout: &mut Cutout,
-) {
+fn cutout_editor(ui: &egui::Ui, painter: &Painter, frame: Rect, id: egui::Id, cutout: &mut Cutout) {
     let response = ui.interact(frame, id, Sense::drag());
-    let rect = cutout_rect(cutout.normalized(), frame);
+    let rect = cutout_in_window(frame, cutout.normalized());
     let state_id = id.with("drag");
 
     if response.drag_started()
@@ -201,7 +192,7 @@ fn cutout_editor(
         ui.ctx().set_cursor_icon(cursor_for(kind));
     }
 
-    let rect = cutout_rect(cutout.normalized(), frame);
+    let rect = cutout_in_window(frame, cutout.normalized());
     painter.rect_filled(rect, 0.0, CUTOUT_FILL);
     painter.rect_stroke(
         rect,
@@ -228,6 +219,7 @@ pub fn bars_preview(
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "split in stage 10c of the refactor")]
 fn scheme(
     ui: &mut egui::Ui,
     bars: &BlackBarsConfig,
@@ -433,7 +425,7 @@ mod tests {
 
     #[test]
     fn the_grab_zone_decides_what_a_drag_does() {
-        let rect = cutout_rect(cut(25.0, 20.0, 75.0, 80.0), frame());
+        let rect = cutout_in_window(frame(), cut(25.0, 20.0, 75.0, 80.0));
         assert_eq!(drag_kind(rect.center(), rect), DragKind::Move);
         assert_eq!(drag_kind(pos2(0.0, 0.0), rect), DragKind::New);
         assert_eq!(

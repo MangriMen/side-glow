@@ -31,7 +31,7 @@ pub fn hovered(cursor: (i32, i32), targets: &[Target]) -> HashSet<u64> {
 /// secure desktop).
 fn cursor_pos() -> Option<(i32, i32)> {
     let mut point = POINT::default();
-    unsafe { GetCursorPos(&mut point) }
+    unsafe { GetCursorPos(&raw mut point) }
         .ok()
         .map(|()| (point.x, point.y))
 }
@@ -62,13 +62,12 @@ impl Shared {
             return false;
         }
         state.targets = targets.to_vec();
-        state.hovered = match (!targets.is_empty()).then(cursor).flatten() {
-            Some(cursor) => hovered(cursor, targets),
-            None => {
-                let mut kept = std::mem::take(&mut state.hovered);
-                kept.retain(|key| targets.iter().any(|(k, _)| k == key));
-                kept
-            }
+        state.hovered = if let Some(cursor) = (!targets.is_empty()).then(cursor).flatten() {
+            hovered(cursor, targets)
+        } else {
+            let mut kept = std::mem::take(&mut state.hovered);
+            kept.retain(|key| targets.iter().any(|(k, _)| k == key));
+            kept
         };
         self.wake_poller.notify_all();
         true

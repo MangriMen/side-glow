@@ -226,8 +226,8 @@ pub fn glow_mesh(shape: &MeshShape, colors: &[Rgb], look: &MeshLook) -> Mesh {
     for row in 0..rows.len() as u32 - 1 {
         for col in 0..width - 1 {
             if let Some(hole) = &hole {
-                let along = (rows[row as usize].0 + rows[row as usize + 1].0) / 2.0;
-                let dist = (columns[col as usize].0 + columns[col as usize + 1].0) / 2.0;
+                let along = f32::midpoint(rows[row as usize].0, rows[row as usize + 1].0);
+                let dist = f32::midpoint(columns[col as usize].0, columns[col as usize + 1].0);
                 if along > hole.along.0
                     && along < hole.along.1
                     && dist > hole.dist.0
@@ -685,149 +685,165 @@ mod tests {
         expected: Fingerprint,
     }
 
-    // The expected values were recorded from the code at 3a2190b; a change in them means the
-    // mesh changed (stage 13 of the refactor must keep them).
+    fn check_golden(case: &Golden) {
+        let mesh = glow_mesh(&case.shape, &case.colors, &case.look);
+        let actual = fingerprint(&mesh, case.cols);
+        assert_fingerprint(case.name, &actual, &case.expected);
+    }
+
+    fn sized(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
+    }
+
+    // The expected values of the `golden_*` tests were recorded from the code at 3a2190b; a
+    // change in them means the mesh changed (stage 13 of the refactor must keep them).
     #[test]
-    fn the_mesh_matches_the_recorded_golden_values() {
-        let sized = |x: f32, y: f32, w: f32, h: f32| {
-            Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
-        };
-        let cases = vec![
-            Golden {
-                name: "overlay, falloff, black transparent",
-                shape: shape(Edge::Left),
-                colors: COLORS.to_vec(),
-                look: look(GlowMode::Overlay),
-                cols: FALLOFF_COLUMNS,
-                expected: Fingerprint {
-                    vertices: 408,
-                    indices: 2208,
-                    sum_x: 7070.486655712128,
-                    sum_y: 20399.999656677246,
-                    sum_rgba: [23322, 17313, 23322, 55403],
-                    sum_indices: 449328,
-                    corners: [
-                        ([0.0, 0.0], [255, 0, 0, 255]),
-                        ([99.999954, 0.0], [3, 0, 0, 3]),
-                        ([0.0, 100.0], [0, 0, 255, 255]),
-                        ([99.999954, 100.0], [0, 0, 3, 3]),
-                    ],
-                },
+    fn golden_overlay_falloff_black_transparent() {
+        check_golden(&Golden {
+            name: "overlay, falloff, black transparent",
+            shape: shape(Edge::Left),
+            colors: COLORS.to_vec(),
+            look: look(GlowMode::Overlay),
+            cols: FALLOFF_COLUMNS,
+            expected: Fingerprint {
+                vertices: 408,
+                indices: 2208,
+                sum_x: 7_070.486_655_712_128,
+                sum_y: 20_399.999_656_677_246,
+                sum_rgba: [23322, 17313, 23322, 55403],
+                sum_indices: 449_328,
+                corners: [
+                    ([0.0, 0.0], [255, 0, 0, 255]),
+                    ([99.999_954, 0.0], [3, 0, 0, 3]),
+                    ([0.0, 100.0], [0, 0, 255, 255]),
+                    ([99.999_954, 100.0], [0, 0, 3, 3]),
+                ],
             },
-            Golden {
-                name: "dedicated, falloff, partial along",
-                shape: MeshShape {
-                    rect: sized(10.0, 20.0, 300.0, 80.0),
-                    anchor: Edge::Top,
-                    along: (0.2, 0.8),
-                    spread: Some(0.25),
-                    hole: None,
-                },
-                colors: vec![[0.9, 0.5, 0.1], [0.05, 0.05, 0.05]],
-                look: MeshLook {
-                    fade: 0.7,
-                    ..look(GlowMode::Dedicated)
-                },
-                cols: FALLOFF_COLUMNS,
-                expected: Fingerprint {
-                    vertices: 312,
-                    indices: 1656,
-                    sum_x: 49920.00119018555,
-                    sum_y: 13169.368585586548,
-                    sum_rgba: [25749, 20685, 11958, 55848],
-                    sum_indices: 257508,
-                    corners: [
-                        ([10.0, 20.0], [170, 132, 62, 179]),
-                        ([10.0, 100.00001], [46, 34, 13, 179]),
-                        ([310.0, 20.0], [44, 44, 44, 179]),
-                        ([310.0, 100.00001], [7, 7, 7, 179]),
-                    ],
-                },
+        });
+    }
+
+    #[test]
+    fn golden_dedicated_falloff_partial_along() {
+        check_golden(&Golden {
+            name: "dedicated, falloff, partial along",
+            shape: MeshShape {
+                rect: sized(10.0, 20.0, 300.0, 80.0),
+                anchor: Edge::Top,
+                along: (0.2, 0.8),
+                spread: Some(0.25),
+                hole: None,
             },
-            Golden {
-                name: "overlay, flat, opaque black",
-                shape: bar(Edge::Right, None),
-                colors: COLORS.to_vec(),
-                look: MeshLook {
-                    opacity: 0.6,
-                    black_transparent: false,
-                    ..look(GlowMode::Overlay)
-                },
-                cols: 2,
-                expected: Fingerprint {
-                    vertices: 34,
-                    indices: 96,
-                    sum_x: 2040.0,
-                    sum_y: 1359.9999885559082,
-                    sum_rgba: [2190, 1626, 2190, 5202],
-                    sum_indices: 1584,
-                    corners: [
-                        ([110.0, 20.0], [153, 0, 0, 153]),
-                        ([10.0, 20.0], [153, 0, 0, 153]),
-                        ([110.0, 60.0], [0, 0, 153, 153]),
-                        ([10.0, 60.0], [0, 0, 153, 153]),
-                    ],
-                },
+            colors: vec![[0.9, 0.5, 0.1], [0.05, 0.05, 0.05]],
+            look: MeshLook {
+                fade: 0.7,
+                ..look(GlowMode::Dedicated)
             },
-            Golden {
-                name: "overlay, flat, with a cutout",
-                shape: bar(Edge::Bottom, Some(hole_rect(33.0, 30.0, 71.0, 45.0))),
-                colors: COLORS.to_vec(),
-                look: MeshLook {
-                    opacity: 0.6,
-                    black_transparent: false,
-                    ..look(GlowMode::Overlay)
-                },
-                cols: 4,
-                expected: Fingerprint {
-                    vertices: 76,
-                    indices: 288,
-                    sum_x: 4495.999923706055,
-                    sum_y: 2945.0,
-                    sum_rgba: [4936, 4056, 4752, 11628],
-                    sum_indices: 10944,
-                    corners: [
-                        ([10.0, 60.0], [153, 0, 0, 153]),
-                        ([10.0, 20.0], [153, 0, 0, 153]),
-                        ([110.0, 60.0], [0, 0, 153, 153]),
-                        ([110.0, 20.0], [0, 0, 153, 153]),
-                    ],
-                },
+            cols: FALLOFF_COLUMNS,
+            expected: Fingerprint {
+                vertices: 312,
+                indices: 1656,
+                sum_x: 49_920.001_190_185_55,
+                sum_y: 13_169.368_585_586_548,
+                sum_rgba: [25749, 20685, 11958, 55848],
+                sum_indices: 257_508,
+                corners: [
+                    ([10.0, 20.0], [170, 132, 62, 179]),
+                    ([10.0, 100.00001], [46, 34, 13, 179]),
+                    ([310.0, 20.0], [44, 44, 44, 179]),
+                    ([310.0, 100.00001], [7, 7, 7, 179]),
+                ],
             },
-            Golden {
-                name: "overlay, flat, corner cutout, dark color",
-                shape: bar(Edge::Top, {
-                    let rect = bar(Edge::Top, None).rect;
-                    Some(hole_rect(
-                        rect.right() - 20.0,
-                        rect.bottom() - 10.0,
-                        500.0,
-                        500.0,
-                    ))
-                }),
-                colors: vec![[0.02, 0.02, 0.02], [1.0, 1.0, 1.0]],
-                look: look(GlowMode::Overlay),
-                cols: 3,
-                expected: Fingerprint {
-                    vertices: 42,
-                    indices: 132,
-                    sum_x: 2610.0,
-                    sum_y: 1820.0,
-                    sum_rgba: [6465, 6465, 6465, 8235],
-                    sum_indices: 2370,
-                    corners: [
-                        ([10.0, 20.0], [14, 14, 14, 90]),
-                        ([10.0, 60.0], [14, 14, 14, 90]),
-                        ([110.0, 20.0], [255, 255, 255, 255]),
-                        ([110.0, 60.0], [255, 255, 255, 255]),
-                    ],
-                },
+        });
+    }
+
+    #[test]
+    fn golden_overlay_flat_opaque_black() {
+        check_golden(&Golden {
+            name: "overlay, flat, opaque black",
+            shape: bar(Edge::Right, None),
+            colors: COLORS.to_vec(),
+            look: MeshLook {
+                opacity: 0.6,
+                black_transparent: false,
+                ..look(GlowMode::Overlay)
             },
-        ];
-        for case in &cases {
-            let mesh = glow_mesh(&case.shape, &case.colors, &case.look);
-            let actual = fingerprint(&mesh, case.cols);
-            assert_fingerprint(case.name, &actual, &case.expected);
-        }
+            cols: 2,
+            expected: Fingerprint {
+                vertices: 34,
+                indices: 96,
+                sum_x: 2040.0,
+                sum_y: 1_359.999_988_555_908_2,
+                sum_rgba: [2190, 1626, 2190, 5202],
+                sum_indices: 1584,
+                corners: [
+                    ([110.0, 20.0], [153, 0, 0, 153]),
+                    ([10.0, 20.0], [153, 0, 0, 153]),
+                    ([110.0, 60.0], [0, 0, 153, 153]),
+                    ([10.0, 60.0], [0, 0, 153, 153]),
+                ],
+            },
+        });
+    }
+
+    #[test]
+    fn golden_overlay_flat_with_a_cutout() {
+        check_golden(&Golden {
+            name: "overlay, flat, with a cutout",
+            shape: bar(Edge::Bottom, Some(hole_rect(33.0, 30.0, 71.0, 45.0))),
+            colors: COLORS.to_vec(),
+            look: MeshLook {
+                opacity: 0.6,
+                black_transparent: false,
+                ..look(GlowMode::Overlay)
+            },
+            cols: 4,
+            expected: Fingerprint {
+                vertices: 76,
+                indices: 288,
+                sum_x: 4_495.999_923_706_055,
+                sum_y: 2945.0,
+                sum_rgba: [4936, 4056, 4752, 11628],
+                sum_indices: 10944,
+                corners: [
+                    ([10.0, 60.0], [153, 0, 0, 153]),
+                    ([10.0, 20.0], [153, 0, 0, 153]),
+                    ([110.0, 60.0], [0, 0, 153, 153]),
+                    ([110.0, 20.0], [0, 0, 153, 153]),
+                ],
+            },
+        });
+    }
+
+    #[test]
+    fn golden_overlay_flat_corner_cutout_dark_color() {
+        check_golden(&Golden {
+            name: "overlay, flat, corner cutout, dark color",
+            shape: bar(Edge::Top, {
+                let rect = bar(Edge::Top, None).rect;
+                Some(hole_rect(
+                    rect.right() - 20.0,
+                    rect.bottom() - 10.0,
+                    500.0,
+                    500.0,
+                ))
+            }),
+            colors: vec![[0.02, 0.02, 0.02], [1.0, 1.0, 1.0]],
+            look: look(GlowMode::Overlay),
+            cols: 3,
+            expected: Fingerprint {
+                vertices: 42,
+                indices: 132,
+                sum_x: 2610.0,
+                sum_y: 1820.0,
+                sum_rgba: [6465, 6465, 6465, 8235],
+                sum_indices: 2370,
+                corners: [
+                    ([10.0, 20.0], [14, 14, 14, 90]),
+                    ([10.0, 60.0], [14, 14, 14, 90]),
+                    ([110.0, 20.0], [255, 255, 255, 255]),
+                    ([110.0, 60.0], [255, 255, 255, 255]),
+                ],
+            },
+        });
     }
 }

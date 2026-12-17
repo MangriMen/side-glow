@@ -97,6 +97,15 @@ pub fn fade_step(current: f32, target: f32, dt: f32, fade_ms: f32) -> f32 {
     }
 }
 
+/// Whether the fade still moves toward `target`.
+#[expect(
+    clippy::float_cmp,
+    reason = "fade_step clamps onto the target, so it lands on it exactly"
+)]
+pub fn still_fading(level: f32, target: f32) -> bool {
+    level != target
+}
+
 /// The black backing before the first colors arrive, faded like the glow.
 fn black_fill(fade: f32) -> Color32 {
     Color32::from_black_alpha((fade.clamp(0.0, 1.0) * 255.0).round() as u8)
@@ -148,9 +157,10 @@ impl GlowWindow {
     ///
     /// WORKAROUND: this is an immediate viewport, not a deferred one, because deferred
     /// viewports on Windows randomly stop repainting when more than one is open — egui
-    /// issues #8466 / #4945, still open as of egui 0.36.2, unmerged fix in PR #8650. Switch
-    /// back to `show_viewport_deferred` once that lands in a released egui/eframe; until
-    /// then `ColorBus::publish` wakes root unconditionally so this keeps getting called.
+    /// issues #8466 / #4945, still open as of egui 0.38.1 (2026-12-18), unmerged fix in PR
+    /// #8650. Switch back to `show_viewport_deferred` once that lands in a released
+    /// egui/eframe; until then `ColorBus::publish` wakes root unconditionally so this keeps
+    /// getting called.
     pub fn show(&self, ctx: &egui::Context, bus: &Arc<ColorBus>, hover: &HoverReader) {
         let spec = self.spec.clone();
         let state = self.state.clone();
@@ -164,7 +174,7 @@ impl GlowWindow {
 }
 
 fn render(
-    ui: &mut egui::Ui,
+    ui: &egui::Ui,
     spec: &GlowSpec,
     state: &mut GlowState,
     bus: &ColorBus,
@@ -194,7 +204,7 @@ fn render(
         spec.fade_ms,
     );
     state.fade = Some(level);
-    let fading = level != fade_target;
+    let fading = still_fading(level, fade_target);
     state.fade_time = fading.then_some(now);
     let fade = eased(level);
 
@@ -270,7 +280,7 @@ mod tests {
             ("look.backing", |c| c.look.backing = GlowMode::Dedicated),
             ("look.opacity", |c| c.look.opacity = 0.5),
             ("look.black_transparent", |c| {
-                c.look.black_transparent = false
+                c.look.black_transparent = false;
             }),
             ("look.glow_spread", |c| c.look.glow_spread = 0.2),
             ("look.brightness", |c| c.look.brightness = 1.5),
@@ -286,7 +296,7 @@ mod tests {
             }),
             ("output.opacity", |c| c.outputs[0].opacity = Some(0.5)),
             ("output.glow_spread", |c| {
-                c.outputs[0].glow_spread = Some(0.2)
+                c.outputs[0].glow_spread = Some(0.2);
             }),
             ("output.brightness", |c| c.outputs[0].brightness = Some(1.5)),
             ("output.mapping", |c| {
@@ -316,19 +326,19 @@ mod tests {
             }),
             ("bars_glow.opacity", |c| c.bars_glow.opacity = 0.5),
             ("bars_glow.enabled", |c| {
-                c.bars_glow.enabled = !c.bars_glow.enabled
+                c.bars_glow.enabled = !c.bars_glow.enabled;
             }),
             ("bars_glow.cutout_enabled", |c| {
                 c.bars_glow.cutout_enabled = !c.bars_glow.cutout_enabled;
             }),
             ("hide_from_capture", |c| {
-                c.hide_from_capture = !c.hide_from_capture
+                c.hide_from_capture = !c.hide_from_capture;
             }),
             ("hide_preview_from_capture", |c| {
                 c.hide_preview_from_capture = !c.hide_preview_from_capture;
             }),
             ("show_zone_preview", |c| {
-                c.show_zone_preview = !c.show_zone_preview
+                c.show_zone_preview = !c.show_zone_preview;
             }),
         ];
         let base = spec_with(|_| {}, 30);

@@ -4,11 +4,11 @@
 
 use super::geometry::{cutout_in_window, rect_in_window};
 use super::glow_mesh::{MeshLook, MeshShape, glow_mesh};
-use super::glow_window::{FADE_MAX_STEP_SECS, animation_frame, eased, fade_step};
+use super::glow_window::{FADE_MAX_STEP_SECS, animation_frame, eased, fade_step, still_fading};
 use super::hover::{HoverReader, Target};
 use super::overlay::{OverlayKind, OverlayState, overlay_builder};
 use crate::config::{BlackBarsConfig, Config, Cutout, Edge, GlowMode};
-use crate::display::layout::{BarRect, Insets, bar_rects, source_insets};
+use crate::display::layout::{BarRect, bar_rects};
 use crate::display::{MonitorInfo, PxRect};
 use crate::glow::bus::ColorBus;
 use crate::glow::color::adjust;
@@ -44,12 +44,12 @@ pub fn window_life(has_bars: bool, last_seen: Option<Instant>, now: Instant) -> 
             wake_in: None,
         };
     }
-    let waited = last_seen.map(|seen| now.saturating_duration_since(seen));
-    match waited {
-        Some(waited) if waited < BARS_GRACE => Life {
+    let left = last_seen.map(|seen| BARS_GRACE.saturating_sub(now.saturating_duration_since(seen)));
+    match left.filter(|left| !left.is_zero()) {
+        Some(left) => Life {
             last_seen,
             show: true,
-            wake_in: Some(BARS_GRACE - waited),
+            wake_in: Some(left),
         },
         _ => Life {
             last_seen: None,
@@ -99,25 +99,14 @@ impl BarsGlowSpec {
             animation_frame: animation_frame(config.capture.target_fps),
             fade_on_hover: config.bars_glow.fade_on_hover,
             fade_ms: look.fade_ms,
-            cutout: config
-                .bars_glow
-                .cutout_enabled
-                .then(|| config.bars_glow.cutout.normalized()),
+            cutout: config.bars_glow.active_cutout(),
         }
-    }
-
-    fn size(&self) -> (u32, u32) {
-        (
-            self.rect.width().max(0) as u32,
-            self.rect.height().max(0) as u32,
-        )
     }
 
     /// The bars of the monitor now, as far as they are known.
     pub fn bars_now(&self, bus: &ColorBus) -> Vec<BarRect> {
-        let reported = bus.bars(self.source).map(|b| (b.insets, b.frame));
-        let insets: Insets = source_insets(&self.bars, self.size(), reported);
-        bar_rects(self.size(), insets)
+        let size = self.rect.size_u32();
+        bar_rects(size, bus.source_insets(self.source, &self.bars, size))
     }
 
     /// Whether there is anything to draw: a bar, with the colors of its edge.
@@ -156,13 +145,6 @@ fn hover_key(source: SourceId, edge: Edge) -> u64 {
     hasher.finish()
 }
 
-fn edge_index(edge: Edge) -> usize {
-    Edge::ALL
-        .iter()
-        .position(|&e| e == edge)
-        .expect("every edge is in ALL")
-}
-
 /// The windows of all sources, and what decides how long each lives.
 #[derive(Default)]
 pub struct BarsGlows {
@@ -171,15 +153,19 @@ pub struct BarsGlows {
     seen: HashMap<SourceId, Instant>,
 }
 
-/// A window of one pass: its spec, the window if it exists, and whether it is shown.
-type PlannedWindow = (BarsGlowSpec, Option<BarsGlowWindow>, bool);
+/// A window of one pass.
+struct PlannedWindow {
+    spec: BarsGlowSpec,
+    window: Option<BarsGlowWindow>,
+    shown: bool,
+}
 
 /// Colors published before the readers were set woke nobody, and a still picture
 /// publishes no more: look again for them.
 fn colors_came_unseen(windows: &[PlannedWindow], bus: &ColorBus) -> bool {
     windows
         .iter()
-        .any(|(spec, _, shown)| !shown && spec.has_bars(bus))
+        .any(|planned| !planned.shown && planned.spec.has_bars(bus))
 }
 
 /// The windows of one pass, decided by `BarsGlows::plan`.
@@ -194,8 +180,8 @@ impl BarsPlan {
     pub fn hover_targets(&self, bus: &ColorBus) -> Vec<Target> {
         self.windows
             .iter()
-            .filter(|(_, _, visible)| *visible)
-            .flat_map(|(spec, _, _)| spec.hover_targets(bus))
+            .filter(|planned| planned.shown)
+            .flat_map(|planned| planned.spec.hover_targets(bus))
             .collect()
     }
 }
@@ -236,7 +222,11 @@ impl BarsGlows {
             if life.show || !spec.bars_now(bus).is_empty() {
                 readers.push(id);
             }
-            windows.push((spec, self.windows.remove(&id), life.show));
+            windows.push(PlannedWindow {
+                window: self.windows.remove(&id),
+                shown: life.show,
+                spec,
+            });
         }
         bus.set_bars_readers(readers);
         if colors_came_unseen(&windows, bus) {
@@ -255,16 +245,16 @@ impl BarsGlows {
         plan: BarsPlan,
         hover: &HoverReader,
     ) {
-        for (spec, window, visible) in plan.windows {
-            let id = spec.source;
-            let window = match window {
+        for planned in plan.windows {
+            let id = planned.spec.source;
+            let window = match planned.window {
                 Some(mut window) => {
-                    window.set_spec(spec);
+                    window.set_spec(planned.spec);
                     window
                 }
-                None => BarsGlowWindow::new(spec),
+                None => BarsGlowWindow::new(planned.spec),
             };
-            window.show(ctx, bus, hover, visible);
+            window.show(ctx, bus, hover, planned.shown);
             self.windows.insert(id, window);
         }
     }
@@ -326,7 +316,7 @@ impl BarsGlowWindow {
 }
 
 fn render(
-    ui: &mut egui::Ui,
+    ui: &egui::Ui,
     spec: &BarsGlowSpec,
     state: &mut BarsState,
     bus: &ColorBus,
@@ -361,7 +351,7 @@ fn render(
     let (mut animating, mut fading) = (false, false);
 
     for edge in Edge::ALL {
-        let edge_state = &mut state.edges[edge_index(edge)];
+        let edge_state = &mut state.edges[edge.index()];
         // No bar, or no colors of its edge yet (`None`: a still screen sends none): nothing
         // to draw, and what was smoothed is stale by the time it comes back.
         let drawn = bars
@@ -389,14 +379,14 @@ fn render(
             spec.fade_ms,
         );
         edge_state.fade = Some(level);
-        fading |= level != fade_target;
+        fading |= still_fading(level, fade_target);
         let fade = eased(level);
         if fade <= 0.0 {
             continue;
         }
 
         let shape = MeshShape {
-            rect: rect_in_window(window, spec.size(), bar.rect),
+            rect: rect_in_window(window, spec.rect.size_u32(), bar.rect),
             anchor: edge.opposite(),
             along: bar.along,
             spread: None,
@@ -427,6 +417,7 @@ fn render(
 mod tests {
     use super::*;
     use crate::display::MonitorInfo;
+    use crate::display::layout::Insets;
     use crate::display::test_support::Change;
     use crate::glow::bus::SourceBars;
     use eframe::egui::Rect;
@@ -443,7 +434,10 @@ mod tests {
 
         let waiting = window_life(false, shown.last_seen, secs(1));
         assert!(waiting.show);
-        assert_eq!(waiting.wake_in, Some(BARS_GRACE - Duration::from_secs(1)));
+        assert_eq!(
+            waiting.wake_in,
+            Some(BARS_GRACE.saturating_sub(Duration::from_secs(1)))
+        );
         // Waiting does not move the time the bars were last seen.
         assert_eq!(waiting.last_seen, Some(t0));
 
@@ -522,7 +516,7 @@ mod tests {
             spec.source,
             SourceBars {
                 insets: Insets::symmetric(100, 0),
-                frame: (monitor.rect.width() as u32, monitor.rect.height() as u32),
+                frame: monitor.rect.size_u32(),
             },
         );
         assert!(spec.bars_now(&bus).is_empty());
@@ -540,7 +534,7 @@ mod tests {
         let keys: std::collections::HashSet<u64> = targets.iter().map(|t| t.0).collect();
         assert_eq!(keys.len(), 2);
 
-        let mut off = spec.clone();
+        let mut off = spec;
         off.fade_on_hover = false;
         assert!(off.hover_targets(&bus).is_empty());
     }
@@ -637,7 +631,6 @@ mod tests {
         let state = window.state.lock();
         assert!(state.fade_time.is_none());
         assert!(state.edges.iter().all(|e| e.fade.is_none()));
-        assert_eq!(edge_index(Edge::Bottom), 3);
     }
 
     /// The spec of one monitor after `change` to the default config (30 fps).
@@ -658,13 +651,13 @@ mod tests {
         // nothing until the window is rebuilt.
         let changes: Vec<Change> = vec![
             ("bars mode", |c| {
-                c.capture.black_bars.mode = crate::config::BlackBarsMode::Auto
+                c.capture.black_bars.mode = crate::config::BlackBarsMode::Auto;
             }),
             ("bars threshold", |c| c.capture.black_bars.threshold += 1),
             ("manual bars", |c| c.capture.black_bars.manual.top = 10.0),
             ("opacity of the bars glow", |c| c.bars_glow.opacity -= 0.25),
             ("black transparent", |c| {
-                c.look.black_transparent = !c.look.black_transparent
+                c.look.black_transparent = !c.look.black_transparent;
             }),
             ("brightness", |c| c.look.brightness += 0.25),
             ("saturation", |c| c.look.saturation += 0.25),
@@ -672,7 +665,7 @@ mod tests {
             // 30 and 60 fps are both capped at 60 for the animation, so go below.
             ("animation frame", |c| c.capture.target_fps = 10),
             ("fade on hover of the bars glow", |c| {
-                c.bars_glow.fade_on_hover = !c.bars_glow.fade_on_hover
+                c.bars_glow.fade_on_hover = !c.bars_glow.fade_on_hover;
             }),
             ("fade time", |c| c.look.fade_ms += 100.0),
             ("cutout switched on", |c| c.bars_glow.cutout_enabled = true),
@@ -691,7 +684,7 @@ mod tests {
                 y0: 90.0,
                 x1: 80.0,
                 y1: 99.0,
-            }
+            };
         };
         let on = |x0: f32| {
             spec_after(|c| {
@@ -724,26 +717,26 @@ mod tests {
             ("backing", |c| {
                 c.look.backing = match c.look.backing {
                     GlowMode::Overlay => GlowMode::Dedicated,
-                    _ => GlowMode::Overlay,
-                }
+                    GlowMode::Dedicated => GlowMode::Overlay,
+                };
             }),
             ("fade on hover of the glow", |c| {
-                c.look.fade_on_hover = !c.look.fade_on_hover
+                c.look.fade_on_hover = !c.look.fade_on_hover;
             }),
             ("segments", |c| c.capture.segments += 1),
             ("zone depth", |c| c.capture.zone_depth_px += 1),
             ("sample stride", |c| c.capture.sample_stride += 1),
             ("bars glow enabled", |c| {
-                c.bars_glow.enabled = !c.bars_glow.enabled
+                c.bars_glow.enabled = !c.bars_glow.enabled;
             }),
             ("hide from capture", |c| {
-                c.hide_from_capture = !c.hide_from_capture
+                c.hide_from_capture = !c.hide_from_capture;
             }),
             ("hide preview from capture", |c| {
-                c.hide_preview_from_capture = !c.hide_preview_from_capture
+                c.hide_preview_from_capture = !c.hide_preview_from_capture;
             }),
             ("zone preview", |c| {
-                c.show_zone_preview = !c.show_zone_preview
+                c.show_zone_preview = !c.show_zone_preview;
             }),
             // Both are capped at 60 for the animation.
             ("fps above the animation cap", |c| c.capture.target_fps = 60),
@@ -755,7 +748,7 @@ mod tests {
     }
 
     fn shown(plan: &BarsPlan) -> Vec<bool> {
-        plan.windows.iter().map(|(_, _, shown)| *shown).collect()
+        plan.windows.iter().map(|planned| planned.shown).collect()
     }
 
     fn top_colors(bus: &ColorBus, monitor: &MonitorInfo) {
@@ -839,7 +832,10 @@ mod tests {
         bus.retain(|_| false);
         let plan = glows.plan_at(&bus, &config, sources, secs(1));
         assert_eq!(shown(&plan), [true]);
-        assert_eq!(plan.wake, Some(BARS_GRACE - Duration::from_secs(1)));
+        assert_eq!(
+            plan.wake,
+            Some(BARS_GRACE.saturating_sub(Duration::from_secs(1)))
+        );
 
         let plan = glows.plan_at(&bus, &config, sources, t0 + BARS_GRACE);
         assert_eq!(shown(&plan), [false]);
@@ -865,13 +861,19 @@ mod tests {
         top_colors(&bus, &b);
         let plan = glows.plan_at(&bus, &config, &sources, secs(1));
         assert_eq!(shown(&plan), [true, true]);
-        assert_eq!(plan.wake, Some(BARS_GRACE - Duration::from_secs(1)));
+        assert_eq!(
+            plan.wake,
+            Some(BARS_GRACE.saturating_sub(Duration::from_secs(1)))
+        );
 
         // At 2 s both wait: A has 1 s of the grace left, B has 2 s.
         bus.retain(|_| false);
         let plan = glows.plan_at(&bus, &config, &sources, secs(2));
         assert_eq!(shown(&plan), [true, true]);
-        assert_eq!(plan.wake, Some(BARS_GRACE - Duration::from_secs(2)));
+        assert_eq!(
+            plan.wake,
+            Some(BARS_GRACE.saturating_sub(Duration::from_secs(2)))
+        );
     }
 
     #[test]

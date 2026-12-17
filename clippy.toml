@@ -1,0 +1,2 @@
+# The product name is not code: `doc_markdown` should not ask for backticks around it.
+doc-valid-idents = ["SideGlow", ".."]

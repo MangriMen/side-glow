@@ -95,7 +95,7 @@ pub struct CaptureFlags {
     pub bus: Arc<ColorBus>,
     /// FPS the session was started with, which is what the OS limits it to.
     pub session_fps: u32,
-    /// Whether the OS limits the frame rate (MinUpdateInterval) for this session.
+    /// Whether the OS limits the frame rate (`MinUpdateInterval`) for this session.
     pub os_throttled: bool,
     /// Why the session is about to end by itself; see [`ZoneCapture::end`].
     pub ended: Arc<OnceLock<String>>,
@@ -302,7 +302,7 @@ impl ZoneCapture {
         self.shared.bus.wake();
     }
 
-    fn sample_frame(&mut self, frame: &mut Frame) -> anyhow::Result<()> {
+    fn sample_frame(&mut self, frame: &Frame) -> anyhow::Result<()> {
         let (width, height) = (frame.width(), frame.height());
         // Nothing to sample, and an empty texture can't be created to copy it.
         if width == 0 || height == 0 {
@@ -452,7 +452,7 @@ mod tests {
         limiter.occupy(limiter.due().unwrap(), interval);
         // The next 60 Hz frame (33.3 ms) belongs to the slot at 40 ms: dropped.
         assert!(!limiter.accept(start + Duration::from_micros(33_300), interval));
-        assert!(limiter.accept(start + Duration::from_micros(50_000), interval));
+        assert!(limiter.accept(start + Duration::from_millis(50), interval));
     }
 
     #[test]
