@@ -1,0 +1,25 @@
+# Base texts. Every key must also be in ru.toml (a test checks it). `{name}` is replaced by the code.
+
+window_title = "SideGlow Settings"
+
+tray_settings = "Settings"
+tray_pause = "Pause"
+tray_quit = "Quit"
+tray_open_config = "Open config folder"
+tray_open_log = "Open log"
+tray_tooltip_paused = "SideGlow (paused)"
+
+error_start = "SideGlow could not start.\n\n{error}\n\nIf this is a graphics error, update your GPU driver.{log_hint}"
+error_crash = "SideGlow crashed.\n\n{error}{log_hint}"
+log_hint = "\n\nLog: {path}"
+
+notice_read_failed = "Could not read the config file ({error}). Changes will not be saved."
+notice_newer_version = "The config file is from a newer SideGlow (version {version}). Changes will not be saved."
+notice_invalid_moved = "The config file was invalid ({message}). Defaults are used; the old file is saved as {path}."
+notice_invalid_stuck = "The config file is invalid ({message}) and could not be moved aside ({error}). Changes will not be saved."
+notice_save_failed = "Could not save settings: {error}"
+
+# Both names, so the row can be found while the interface is in the other language.
+language = "Language / Язык"
+language_auto = "Auto (Windows)"
+help_language = "The language of the interface. Auto follows the display language of Windows; a language SideGlow has no texts in is shown in English."

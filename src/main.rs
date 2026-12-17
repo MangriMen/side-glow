@@ -7,6 +7,7 @@ mod config;
 mod display;
 mod error_dialog;
 mod glow;
+mod i18n;
 mod instance;
 mod logging;
 mod ui;
@@ -30,17 +31,17 @@ fn main() {
             instance::Instance::AlreadyRunning => return,
         }
     };
+    i18n::init();
     logging::init();
     log::info!("SideGlow {} starting", env!("CARGO_PKG_VERSION"));
 
     if let Err(err) = run(instance) {
         log::error!("failed to start: {err}");
-        let log_hint = config::store::app_dir()
-            .map(|dir| format!("\n\nLog: {}", dir.join("sideglow.log").display()))
-            .unwrap_or_default();
-        error_dialog::show(&format!(
-            "SideGlow could not start.\n\n{err}\n\n\
-             If this is a graphics error, update your GPU driver.{log_hint}"
+        // The config may not have been read (or be broken), so the language of Windows.
+        i18n::set(i18n::Language::Auto);
+        error_dialog::show(&i18n::tr_args(
+            i18n::Key::ErrorStart,
+            &[("error", &err), ("log_hint", &logging::log_hint())],
         ));
         std::process::exit(1);
     }
@@ -62,7 +63,7 @@ fn config_override() -> Option<std::path::PathBuf> {
 fn run(instance: instance::Primary) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("SideGlow Settings")
+            .with_title(i18n::tr(i18n::Key::WindowTitle))
             .with_inner_size([440.0, 700.0])
             .with_min_inner_size([360.0, 300.0])
             .with_icon(egui::IconData {

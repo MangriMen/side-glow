@@ -7,6 +7,7 @@ mod outputs;
 mod widgets;
 
 use crate::capture::SessionStatus;
+use crate::config::store::Notice;
 use crate::config::{
     BARS_MANUAL_RANGE, BARS_MIN_SIZE_RANGE, BARS_THRESHOLD_RANGE, BRIGHTNESS_RANGE, BlackBarsMode,
     CUTOUT_RANGE, CaptureConfig, Config, FADE_MS_RANGE, FPS_RANGE, GLOW_SPREAD_RANGE, GlowMode,
@@ -17,6 +18,7 @@ use crate::display::MonitorInfo;
 use crate::display::layout::{Insets, ResolvedOutput, source_insets, source_monitors};
 use crate::glow::SourceId;
 use crate::glow::bus::ColorBus;
+use crate::i18n::{Key, Language, tr, tr_args};
 use bars_preview::{SourceScheme, bars_preview};
 use eframe::egui::{self, Color32, Sense};
 use monitor_map::monitor_map;
@@ -42,14 +44,33 @@ pub struct SettingsView<'a> {
     pub paused: bool,
     pub autostart: bool,
     /// A problem with the config file, if there is one.
-    pub notice: Option<&'a str>,
+    pub notice: Option<&'a Notice>,
+}
+
+/// The notice worded in the current language.
+fn notice_text(notice: &Notice) -> String {
+    match notice {
+        Notice::ReadFailed { error } => tr_args(Key::NoticeReadFailed, &[("error", error)]),
+        Notice::NewerVersion { version } => {
+            tr_args(Key::NoticeNewerVersion, &[("version", version)])
+        }
+        Notice::InvalidMoved { message, backup } => tr_args(
+            Key::NoticeInvalidMoved,
+            &[("message", message), ("path", backup)],
+        ),
+        Notice::InvalidStuck { message, error } => tr_args(
+            Key::NoticeInvalidStuck,
+            &[("message", message), ("error", error)],
+        ),
+        Notice::SaveFailed { error } => tr_args(Key::NoticeSaveFailed, &[("error", error)]),
+    }
 }
 
 pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
     let mut action = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
         if let Some(notice) = view.notice {
-            ui.colored_label(ui.visuals().warn_fg_color, notice);
+            ui.colored_label(ui.visuals().warn_fg_color, notice_text(notice));
         }
         status_line(ui, view.status, view.paused);
         ui.add_space(4.0);
@@ -105,6 +126,15 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
             });
 
         ui.separator();
+        combo(
+            ui,
+            "language",
+            tr(Key::Language),
+            tr(Key::HelpLanguage),
+            &mut view.config.language,
+            &Language::ALL,
+            Language::label,
+        );
         let mut autostart = view.autostart;
         if ui
             .checkbox(&mut autostart, "Start with Windows")

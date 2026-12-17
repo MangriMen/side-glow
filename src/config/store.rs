@@ -12,6 +12,30 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// How long to wait before trying again after a failed save.
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 
+/// A problem with the config file. Data only: the settings window words it in the language
+/// of the moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    ReadFailed {
+        error: String,
+    },
+    NewerVersion {
+        version: u32,
+    },
+    /// The file was invalid and has been moved to `backup`.
+    InvalidMoved {
+        message: String,
+        backup: String,
+    },
+    InvalidStuck {
+        message: String,
+        error: String,
+    },
+    SaveFailed {
+        error: String,
+    },
+}
+
 /// A config file given on the command line; its folder also holds the log.
 static CONFIG_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
 
@@ -53,14 +77,14 @@ pub struct ConfigStore {
     read_only: bool,
     save_failed: bool,
     /// Something the user should know about the config file.
-    notice: Option<String>,
+    notice: Option<Notice>,
 }
 
 /// What `load_from` found.
 #[derive(Debug, Default)]
 struct Loaded {
     config: Config,
-    notice: Option<String>,
+    notice: Option<Notice>,
     read_only: bool,
 }
 
@@ -90,8 +114,8 @@ impl ConfigStore {
     }
 
     /// A problem with the config file to show in the settings window.
-    pub fn notice(&self) -> Option<&str> {
-        self.notice.as_deref()
+    pub fn notice(&self) -> Option<&Notice> {
+        self.notice.as_ref()
     }
 
     /// Saves `config` once it has stayed unchanged for a short while, so dragging a
@@ -150,7 +174,9 @@ impl ConfigStore {
                     log::error!("failed to save config: {err:#}");
                 }
                 self.save_failed = true;
-                self.notice = Some(format!("Could not save settings: {err:#}"));
+                self.notice = Some(Notice::SaveFailed {
+                    error: format!("{err:#}"),
+                });
                 // Stay dirty, so the save is tried again.
                 self.dirty_since = Some(Instant::now());
             }
@@ -180,9 +206,9 @@ fn load_from(path: &Path) -> Loaded {
         Err(err) => {
             log::error!("failed to read {}: {err}", path.display());
             return Loaded {
-                notice: Some(format!(
-                    "Could not read the config file ({err}). Changes will not be saved."
-                )),
+                notice: Some(Notice::ReadFailed {
+                    error: err.to_string(),
+                }),
                 read_only: true,
                 ..Default::default()
             };
@@ -193,10 +219,7 @@ fn load_from(path: &Path) -> Loaded {
             log::warn!("config version {version} is newer than {CONFIG_VERSION}");
             Loaded {
                 config,
-                notice: Some(format!(
-                    "The config file is from a newer SideGlow (version {version}). \
-                     Changes will not be saved."
-                )),
+                notice: Some(Notice::NewerVersion { version }),
                 read_only: true,
             }
         }
@@ -214,18 +237,17 @@ fn load_from(path: &Path) -> Loaded {
             let message = err.message().to_owned();
             match std::fs::rename(path, &backup) {
                 Ok(()) => Loaded {
-                    notice: Some(format!(
-                        "The config file was invalid ({message}). Defaults are used; the \
-                         old file is saved as {}.",
-                        backup.display()
-                    )),
+                    notice: Some(Notice::InvalidMoved {
+                        message,
+                        backup: backup.display().to_string(),
+                    }),
                     ..Default::default()
                 },
                 Err(err) => Loaded {
-                    notice: Some(format!(
-                        "The config file is invalid ({message}) and could not be moved \
-                         aside ({err}). Changes will not be saved."
-                    )),
+                    notice: Some(Notice::InvalidStuck {
+                        message,
+                        error: err.to_string(),
+                    }),
                     read_only: true,
                     ..Default::default()
                 },
@@ -466,13 +488,33 @@ mod tests {
     }
 
     #[test]
+    fn language_is_optional_and_a_bad_value_keeps_the_rest() {
+        use crate::i18n::Language;
+        // Files from before the setting, and the current version, with and without it.
+        assert_eq!(parse("version = 3\n").unwrap().language, Language::Auto);
+        assert_eq!(parse("language = \"ru\"\n").unwrap().language, Language::Ru);
+        // An unknown value is not an error that would reset the file.
+        let config = parse("language = \"tlh\"\n[look]\nbrightness = 0.5\n").unwrap();
+        assert_eq!(config.language, Language::Auto);
+        assert_eq!(config.look.brightness, 0.5);
+        // It is saved and read back.
+        let config = Config {
+            language: Language::Ru,
+            ..Config::default()
+        };
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert_eq!(parse(&text).unwrap().language, Language::Ru);
+        assert_eq!(config.version, CONFIG_VERSION);
+    }
+
+    #[test]
     fn invalid_file_is_moved_aside_and_reported() {
         let dir = temp_dir("invalid");
         let path = dir.join(FILE_NAME);
         std::fs::write(&path, "mode = [oops").unwrap();
         let loaded = load_from(&path);
         assert_eq!(loaded.config, Config::default());
-        assert!(loaded.notice.is_some_and(|n| n.contains("invalid")));
+        assert!(matches!(loaded.notice, Some(Notice::InvalidMoved { .. })));
         assert!(!loaded.read_only);
         assert!(!path.exists());
         assert_eq!(
@@ -524,7 +566,7 @@ mod tests {
         config.look.brightness = 1.5;
 
         store.flush(&config);
-        assert!(store.notice().is_some_and(|n| n.contains("save")));
+        assert!(matches!(store.notice(), Some(Notice::SaveFailed { .. })));
         assert!(store.dirty_since.is_some(), "the change must stay pending");
         assert_ne!(store.saved, config);
 

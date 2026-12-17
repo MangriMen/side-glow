@@ -94,6 +94,18 @@ pub fn init() {
     install_panic_hook();
 }
 
+/// "Log: <path>" for an error dialog; empty when the folder is unknown.
+pub fn log_hint() -> String {
+    crate::config::store::app_dir()
+        .map(|dir| {
+            crate::i18n::tr_args(
+                crate::i18n::Key::LogHint,
+                &[("path", &dir.join(LOG_FILE).display())],
+            )
+        })
+        .unwrap_or_default()
+}
+
 /// Release builds abort on panic and have no console, so without this a crash leaves
 /// nothing behind. The hook logs the panic with a backtrace and tells the user.
 fn install_panic_hook() {
@@ -108,10 +120,10 @@ fn install_panic_hook() {
         log::logger().flush();
 
         if !cfg!(debug_assertions) {
-            let log_hint = crate::config::store::app_dir()
-                .map(|dir| format!("\n\nLog: {}", dir.join(LOG_FILE).display()))
-                .unwrap_or_default();
-            let message = format!("SideGlow crashed.\n\n{info}{log_hint}");
+            let message = crate::i18n::tr_args(
+                crate::i18n::Key::ErrorCrash,
+                &[("error", info), ("log_hint", &log_hint())],
+            );
             // On its own thread: a panic on the UI thread may be inside a window procedure,
             // and a message box there would re-enter it.
             let _ = std::thread::Builder::new()

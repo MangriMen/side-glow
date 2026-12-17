@@ -4,6 +4,7 @@
 pub mod bars;
 pub mod store;
 
+use crate::i18n::Language;
 pub use bars::{
     BARS_MANUAL_RANGE, BARS_MIN_SIZE_RANGE, BARS_THRESHOLD_RANGE, BlackBarsConfig, BlackBarsMode,
     CUTOUT_RANGE, Cutout,
@@ -46,6 +47,9 @@ pub struct Config {
     /// The same for the zone frames; separate so they can be shown in a screenshot (or hidden
     /// from our own capture, where they would be mistaken for content) without the glow.
     pub hide_preview_from_capture: bool,
+    /// Interface language. Added without a version bump: a file without it means `auto`, and
+    /// older builds ignore it.
+    pub language: Language,
     pub bars_glow: BarsGlowConfig,
     pub outputs: Vec<OutputConfig>,
 }
@@ -98,6 +102,7 @@ impl Default for Config {
             show_zone_preview: false,
             hide_from_capture: true,
             hide_preview_from_capture: true,
+            language: Language::default(),
             bars_glow: BarsGlowConfig::default(),
             outputs: Vec::new(),
         }
