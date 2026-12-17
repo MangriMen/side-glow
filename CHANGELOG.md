@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Russian interface: the settings window, hover texts, tray menu, the layers over the monitors
+  and error messages. The new **Language** setting is Auto by default (the display language of
+  Windows), or English / Русский. The log stays in English. The `language` field of the config
+  file is `"auto"`, `"en"` or `"ru"`; an older build ignores it and drops it when it saves.
 - "Show sampled areas" now also shows the glow on the black bars: the four edges of the picture
   that are sampled for it (amber), the bars it lies on (hatched), the area kept free for
   subtitles, and a legend of the colors. The layer also appears over a monitor that is captured

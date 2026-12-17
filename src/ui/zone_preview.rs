@@ -10,6 +10,7 @@ use crate::display::layout::{
     Insets, PreviewGroup, bar_rects, capture_zone_in, content_rect, zone_rect,
 };
 use crate::glow::SourceId;
+use crate::i18n::{self, Key, Lang, tr, tr_args};
 use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, ViewportId, pos2, vec2,
 };
@@ -103,6 +104,8 @@ pub struct PreviewSpec {
     pub zones: Vec<ZoneSpec>,
     /// Only for a monitor with the glow on its bars.
     pub sampling: Option<Sampling>,
+    /// The texts are drawn in this language; a change redraws the layer.
+    pub language: Lang,
 }
 
 impl PreviewSpec {
@@ -148,6 +151,7 @@ impl PreviewSpec {
                 })
                 .collect(),
             sampling,
+            language: i18n::current(),
         }
     }
 
@@ -289,7 +293,7 @@ fn paint(ui: &egui::Ui, spec: &PreviewSpec) {
                 plate(
                     painter,
                     to_pt(rect).center(),
-                    &format!("{thickness} px"),
+                    &format!("{thickness}{}", tr(Key::UnitPx)),
                     14.0,
                 );
             }
@@ -326,7 +330,12 @@ fn paint(ui: &egui::Ui, spec: &PreviewSpec) {
             ));
             // Where an output samples the same edge, its own label is enough.
             if !spec.zones.iter().any(|z| z.edge == zone.edge) {
-                plate(painter, rect.center(), &format!("{} px", depth(zone)), 13.0);
+                plate(
+                    painter,
+                    rect.center(),
+                    &format!("{}{}", depth(zone), tr(Key::UnitPx)),
+                    13.0,
+                );
             }
         }
         if let Some(cutout) = sampling.cutout {
@@ -346,7 +355,7 @@ fn paint(ui: &egui::Ui, spec: &PreviewSpec) {
             plate(
                 painter,
                 rect.left_top() + vec2(36.0, 12.0),
-                "kept free",
+                tr(Key::PreviewKeptFree),
                 12.0,
             );
         }
@@ -359,7 +368,12 @@ fn paint(ui: &egui::Ui, spec: &PreviewSpec) {
         segment_dividers(painter, rect, zone, divider);
         painter.rect_stroke(rect, 0.0, Stroke::new(2.0, ZONE_COLOR), StrokeKind::Inside);
         // The depth of the area, the part that is sampled across the edge.
-        plate(painter, rect.center(), &format!("{} px", depth(zone)), 13.0);
+        plate(
+            painter,
+            rect.center(),
+            &format!("{}{}", depth(zone), tr(Key::UnitPx)),
+            13.0,
+        );
     }
 
     let picture_pt = to_pt(picture);
@@ -430,24 +444,21 @@ fn hatch(painter: &egui::Painter, rect: Rect, color: Color32) {
 fn legend_rows(spec: &PreviewSpec, has_bars: bool) -> Vec<(Color32, &'static str)> {
     let mut rows = Vec::new();
     if !spec.zones.is_empty() {
-        rows.push((ZONE_COLOR, "Sampled for the glow of a monitor"));
+        rows.push((ZONE_COLOR, tr(Key::LegendZone)));
     }
     if let Some(sampling) = &spec.sampling {
-        rows.push((SAMPLING_COLOR, "Sampled for the glow on the bars"));
+        rows.push((SAMPLING_COLOR, tr(Key::LegendSampling)));
         if !sampling.in_bars {
-            rows.push((
-                Color32::GRAY,
-                "Bars and cutout: shown only with \"Hide ... from screenshots\"",
-            ));
+            rows.push((Color32::GRAY, tr(Key::LegendHiddenMarks)));
         } else if !sampling.bars.is_empty() {
-            rows.push((SAMPLING_COLOR, "Hatched: where the glow on the bars lies"));
+            rows.push((SAMPLING_COLOR, tr(Key::LegendHatched)));
         }
         if sampling.cutout.is_some() {
-            rows.push((CUTOUT_COLOR, "Kept free of the glow (subtitles)"));
+            rows.push((CUTOUT_COLOR, tr(Key::LegendCutout)));
         }
     }
     if has_bars {
-        rows.push((CONTENT_COLOR, "Picture"));
+        rows.push((CONTENT_COLOR, tr(Key::LegendPicture)));
     }
     rows
 }
@@ -455,16 +466,22 @@ fn legend_rows(spec: &PreviewSpec, has_bars: bool) -> Vec<(Color32, &'static str
 /// What the capture does about black bars, for the middle of the picture.
 fn summary(mode: BlackBarsMode, insets: Insets, has_bars: bool) -> String {
     let name = match mode {
-        BlackBarsMode::Off => return "Black bars: off".to_owned(),
-        BlackBarsMode::Auto => "auto",
-        BlackBarsMode::Manual => "manual",
+        BlackBarsMode::Off => return tr(Key::SummaryOff).to_owned(),
+        BlackBarsMode::Auto => tr(Key::Auto).to_lowercase(),
+        BlackBarsMode::Manual => tr(Key::Manual).to_lowercase(),
     };
     if !has_bars {
-        return format!("Black bars: {name}\nnone found");
+        return tr_args(Key::SummaryNone, &[("mode", &name)]);
     }
-    format!(
-        "Black bars: {name}\nT {}  B {}  L {}  R {} px",
-        insets.top, insets.bottom, insets.left, insets.right
+    tr_args(
+        Key::SummaryBars,
+        &[
+            ("mode", &name),
+            ("top", &insets.top),
+            ("bottom", &insets.bottom),
+            ("left", &insets.left),
+            ("right", &insets.right),
+        ],
     )
 }
 
@@ -645,6 +662,7 @@ mod tests {
             mode: BlackBarsMode::Off,
             zones: Vec::new(),
             sampling: None,
+            language: Lang::En,
         };
         assert!(legend_rows(&spec, false).is_empty());
         spec.sampling = Some(bars_sampling(
@@ -666,6 +684,6 @@ mod tests {
         ));
         let rows = legend_rows(&spec, true);
         assert_eq!(rows.len(), 3);
-        assert!(rows.iter().any(|(_, t)| t.contains("Hide")));
+        assert!(rows.iter().any(|(_, t)| *t == tr(Key::LegendHiddenMarks)));
     }
 }

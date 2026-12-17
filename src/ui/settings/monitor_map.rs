@@ -24,7 +24,7 @@ pub fn monitor_map(
         right: a.right.max(b.right),
         bottom: a.bottom.max(b.bottom),
     }) else {
-        ui.label("No monitors found");
+        ui.label(tr(Key::MapNoMonitors));
         return;
     };
 

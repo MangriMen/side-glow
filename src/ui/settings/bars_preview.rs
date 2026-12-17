@@ -2,6 +2,7 @@
 
 use crate::config::{BlackBarsConfig, BlackBarsMode, Cutout};
 use crate::display::layout::{Insets, content_rect};
+use crate::i18n::{Key, tr, tr_args};
 use crate::ui::geometry::cutout_in_window;
 use eframe::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke};
 
@@ -327,8 +328,9 @@ fn scheme(
     ];
     for (px, size, area) in sides {
         if px > 0 {
-            let long = format!("{px} px · {:.1}%", pct(px, size));
-            bar_label(&painter, area, &[&long, &format!("{px} px")], &font);
+            let unit = tr(Key::UnitPx);
+            let long = format!("{px}{unit} · {:.1}%", pct(px, size));
+            bar_label(&painter, area, &[&long, &format!("{px}{unit}")], &font);
         }
     }
 
@@ -364,20 +366,21 @@ fn bar_label(painter: &Painter, area: Rect, texts: &[&str], font: &FontId) {
 
 fn status(bars: &BlackBarsConfig, source: &SourceScheme, has_bars: bool) -> String {
     let i = source.insets;
-    let sides = format!(
-        "top {} · bottom {} · left {} · right {} px",
-        i.top, i.bottom, i.left, i.right
+    let sides = tr_args(
+        Key::BarsStatusSides,
+        &[
+            ("top", &i.top),
+            ("bottom", &i.bottom),
+            ("left", &i.left),
+            ("right", &i.right),
+        ],
     );
     match bars.mode {
         BlackBarsMode::Off => String::new(),
-        BlackBarsMode::Manual => format!("Set: {sides}"),
-        BlackBarsMode::Auto if !source.reported => {
-            "Waiting for a frame. It is checked only while the screen changes.".to_owned()
-        }
-        BlackBarsMode::Auto if !has_bars => {
-            "No bars found. It is checked only while the screen changes.".to_owned()
-        }
-        BlackBarsMode::Auto => format!("Found: {sides}"),
+        BlackBarsMode::Manual => tr_args(Key::BarsStatusSet, &[("sides", &sides)]),
+        BlackBarsMode::Auto if !source.reported => tr(Key::BarsStatusWaiting).to_owned(),
+        BlackBarsMode::Auto if !has_bars => tr(Key::BarsStatusNone).to_owned(),
+        BlackBarsMode::Auto => tr_args(Key::BarsStatusFound, &[("sides", &sides)]),
     }
 }
 
