@@ -7,6 +7,8 @@ mod handler;
 mod plan;
 pub mod sampler;
 mod session;
+mod wgc;
 
 pub use plan::{add_bars_zones, plan_sources};
 pub use session::{CaptureService, SessionStatus};
+pub use wgc::WgcBackend;
