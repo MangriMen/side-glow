@@ -1,10 +1,10 @@
 //! The list of outputs and the editor of a single output.
 
+use super::SettingsAction;
 use super::widgets::{
     backing_label, combo, edge_label, mapping_label, monitor_combo, on_off_label, override_slider,
     use_global_label,
 };
-use super::{SettingsAction, help};
 use crate::config::{
     BRIGHTNESS_RANGE, CaptureConfig, Config, Edge, GLOW_SPREAD_RANGE, GlowMode, LookConfig,
     OPACITY_RANGE, OutputConfig, SEGMENTS_RANGE, SegmentMapping, ZONE_DEPTH_RANGE,
@@ -58,7 +58,7 @@ pub fn outputs_section(
 
         ui.horizontal(|ui| {
             ui.checkbox(&mut output.enabled, "")
-                .on_hover_text(help::OUTPUT_ENABLED);
+                .on_hover_text(tr(Key::HelpOutputEnabled));
             egui::CollapsingHeader::new(title)
                 .id_salt(("output", index))
                 .show(ui, |ui| {
@@ -69,9 +69,9 @@ pub fn outputs_section(
                     // layout too, otherwise it would stay in the list for good.
                     if manual || !connected {
                         let (label, hint) = if connected {
-                            (tr(Key::Remove), help::REMOVE)
+                            (tr(Key::Remove), tr(Key::HelpRemove))
                         } else {
-                            (tr(Key::Forget), help::FORGET)
+                            (tr(Key::Forget), tr(Key::HelpForget))
                         };
                         if ui.button(label).on_hover_text(hint).clicked() {
                             remove = Some(index);
@@ -92,14 +92,14 @@ pub fn outputs_section(
             let free = new_manual_output(monitors, outputs);
             let add = ui
                 .add_enabled(free.is_some(), egui::Button::new(tr(Key::AddOutput)))
-                .on_hover_text(help::ADD)
-                .on_disabled_hover_text(help::ADD_NONE);
+                .on_hover_text(tr(Key::HelpAdd))
+                .on_disabled_hover_text(tr(Key::HelpAddNone));
             if let (true, Some(output)) = (add.clicked(), free) {
                 outputs.push(output);
             }
             if ui
                 .button(tr(Key::DetectLayout))
-                .on_hover_text(help::DETECT)
+                .on_hover_text(tr(Key::HelpDetect))
                 .clicked()
             {
                 action = Some(SettingsAction::DetectLayout);
@@ -119,7 +119,7 @@ fn link_editor(
         ui,
         ("source", index),
         tr(Key::CaptureFrom),
-        help::SOURCE,
+        tr(Key::HelpSource),
         &mut output.source,
         monitors,
     );
@@ -127,7 +127,7 @@ fn link_editor(
         ui,
         ("edge", index),
         tr(Key::Edge),
-        help::EDGE,
+        tr(Key::HelpEdge),
         &mut output.source_edge,
         &Edge::ALL,
         |e| edge_label(e).into(),
@@ -136,7 +136,7 @@ fn link_editor(
         ui,
         ("target", index),
         tr(Key::GlowOn),
-        help::TARGET,
+        tr(Key::HelpTarget),
         &mut output.target,
         monitors,
     );
@@ -154,7 +154,7 @@ fn output_editor(
         ui,
         ("mode", index),
         tr(Key::Backing),
-        help::MODE,
+        tr(Key::HelpMode),
         &mut output.mode,
         &[None, Some(GlowMode::Overlay), Some(GlowMode::Dedicated)],
         |m| match m {
@@ -167,7 +167,7 @@ fn output_editor(
         ui,
         ("fade", index),
         tr(Key::FadeOnHover),
-        help::FADE_OUTPUT,
+        tr(Key::HelpFadeOutput),
         &mut output.fade_on_hover,
         &[None, Some(true), Some(false)],
         |f| match f {
@@ -179,13 +179,14 @@ fn output_editor(
         ui,
         ("mapping", index),
         tr(Key::Mapping),
-        help::MAPPING,
+        tr(Key::HelpMapping),
         &mut output.mapping,
         &SegmentMapping::ALL,
         |m| mapping_label(m).into(),
     );
 
-    ui.label(tr(Key::Overrides)).on_hover_text(help::OVERRIDES);
+    ui.label(tr(Key::Overrides))
+        .on_hover_text(tr(Key::HelpOverrides));
     override_slider(
         ui,
         tr(Key::Segments),

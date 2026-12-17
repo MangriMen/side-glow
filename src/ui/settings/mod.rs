@@ -1,7 +1,6 @@
 //! The settings window shown in the root viewport.
 
 mod bars_preview;
-mod help;
 mod monitor_map;
 mod outputs;
 mod widgets;
@@ -82,16 +81,16 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
             .show(ui, |ui| {
                 monitor_map(ui, view.config, view.monitors, view.outputs, view.bus);
                 ui.checkbox(&mut view.config.auto_layout, tr(Key::AutoLayout))
-                    .on_hover_text(help::AUTO_LAYOUT);
+                    .on_hover_text(tr(Key::HelpAutoLayout));
                 ui.checkbox(&mut view.config.show_zone_preview, tr(Key::ShowZonePreview))
-                    .on_hover_text(help::ZONE_PREVIEW);
+                    .on_hover_text(tr(Key::HelpZonePreview));
                 ui.checkbox(&mut view.config.hide_from_capture, tr(Key::HideFromCapture))
-                    .on_hover_text(help::HIDE_FROM_CAPTURE);
+                    .on_hover_text(tr(Key::HelpHideFromCapture));
                 ui.checkbox(
                     &mut view.config.hide_preview_from_capture,
                     tr(Key::HidePreviewFromCapture),
                 )
-                .on_hover_text(help::HIDE_PREVIEW_FROM_CAPTURE);
+                .on_hover_text(tr(Key::HelpHidePreviewFromCapture));
             });
 
         egui::CollapsingHeader::new(tr(Key::SectionLook))
@@ -145,14 +144,18 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
         let mut autostart = view.autostart;
         if ui
             .checkbox(&mut autostart, tr(Key::Autostart))
-            .on_hover_text(help::AUTOSTART)
+            .on_hover_text(tr(Key::HelpAutostart))
             .changed()
         {
             action = Some(SettingsAction::SetAutostart(autostart));
         }
         ui.horizontal(|ui| {
             let pause_label = tr(if view.paused { Key::Resume } else { Key::Pause });
-            if ui.button(pause_label).on_hover_text(help::PAUSE).clicked() {
+            if ui
+                .button(pause_label)
+                .on_hover_text(tr(Key::HelpPause))
+                .clicked()
+            {
                 action = Some(SettingsAction::TogglePause);
             }
             // A first click asks, so the outputs and all tuning aren't lost to a misclick.
@@ -161,7 +164,7 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
             if confirming {
                 if ui
                     .button(tr(Key::ResetConfirm))
-                    .on_hover_text(help::RESET)
+                    .on_hover_text(tr(Key::HelpReset))
                     .clicked()
                 {
                     action = Some(SettingsAction::ResetDefaults);
@@ -171,12 +174,16 @@ pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
                 }
             } else if ui
                 .button(tr(Key::Reset))
-                .on_hover_text(help::RESET)
+                .on_hover_text(tr(Key::HelpReset))
                 .clicked()
             {
                 ui.data_mut(|d| d.insert_temp(confirm_id, true));
             }
-            if ui.button(tr(Key::Quit)).on_hover_text(help::QUIT).clicked() {
+            if ui
+                .button(tr(Key::Quit))
+                .on_hover_text(tr(Key::HelpQuit))
+                .clicked()
+            {
                 action = Some(SettingsAction::Quit);
             }
         });
@@ -220,7 +227,7 @@ fn look_section(ui: &mut egui::Ui, look: &mut LookConfig, fading: bool) {
         ui,
         "backing",
         tr(Key::Backing),
-        help::BACKING,
+        tr(Key::HelpBacking),
         &mut look.backing,
         &GlowMode::ALL,
         |m| backing_label(m).into(),
@@ -230,46 +237,46 @@ fn look_section(ui: &mut egui::Ui, look: &mut LookConfig, fading: bool) {
         &mut look.brightness,
         BRIGHTNESS_RANGE,
         tr(Key::Brightness),
-        help::BRIGHTNESS,
+        tr(Key::HelpBrightness),
     );
     slider(
         ui,
         &mut look.saturation,
         SATURATION_RANGE,
         tr(Key::Saturation),
-        help::SATURATION,
+        tr(Key::HelpSaturation),
     );
     slider(
         ui,
         &mut look.opacity,
         OPACITY_RANGE,
         tr(Key::Opacity),
-        help::OPACITY,
+        tr(Key::HelpOpacity),
     );
     ui.checkbox(&mut look.black_transparent, tr(Key::BlackTransparent))
-        .on_hover_text(help::BLACK_TRANSPARENT);
+        .on_hover_text(tr(Key::HelpBlackTransparent));
     slider(
         ui,
         &mut look.glow_spread,
         GLOW_SPREAD_RANGE,
         tr(Key::GlowSpread),
-        help::GLOW_SPREAD,
+        tr(Key::HelpGlowSpread),
     );
     ui.add(
         egui::Slider::new(&mut look.smoothing_ms, SMOOTHING_RANGE)
             .text(tr(Key::Smoothing))
             .suffix(tr(Key::UnitMs)),
     )
-    .on_hover_text(help::SMOOTHING);
+    .on_hover_text(tr(Key::HelpSmoothing));
     ui.checkbox(&mut look.fade_on_hover, tr(Key::FadeOnHover))
-        .on_hover_text(help::FADE_ON_HOVER);
+        .on_hover_text(tr(Key::HelpFadeOnHover));
     if fading {
         ui.add(
             egui::Slider::new(&mut look.fade_ms, FADE_MS_RANGE)
                 .text(tr(Key::FadeTime))
                 .suffix(tr(Key::UnitMs)),
         )
-        .on_hover_text(help::FADE_MS);
+        .on_hover_text(tr(Key::HelpFadeMs));
     }
 }
 
@@ -279,27 +286,27 @@ fn capture_section(ui: &mut egui::Ui, capture: &mut CaptureConfig) {
         &mut capture.segments,
         SEGMENTS_RANGE,
         tr(Key::Segments),
-        help::ZONES,
+        tr(Key::HelpZones),
     );
     ui.add(
         egui::Slider::new(&mut capture.zone_depth_px, ZONE_DEPTH_RANGE)
             .text(tr(Key::SamplingDepth))
             .suffix(tr(Key::UnitPx)),
     )
-    .on_hover_text(help::ZONE_DEPTH);
+    .on_hover_text(tr(Key::HelpZoneDepth));
     slider(
         ui,
         &mut capture.target_fps,
         FPS_RANGE,
         tr(Key::CaptureFps),
-        help::FPS,
+        tr(Key::HelpFps),
     );
     slider(
         ui,
         &mut capture.sample_stride,
         STRIDE_RANGE,
         tr(Key::SampleStride),
-        help::STRIDE,
+        tr(Key::HelpStride),
     );
 }
 
@@ -327,7 +334,7 @@ fn black_bars_section(
         ui,
         "black-bars-mode",
         tr(Key::SectionBlackBars),
-        help::BLACK_BARS,
+        tr(Key::HelpBlackBars),
         &mut bars.mode,
         &BlackBarsMode::ALL,
         |m| bars_mode_label(m).into(),
@@ -346,7 +353,7 @@ fn black_bars_section(
             if let Some(s) = found
                 && ui
                     .button(tr(Key::UseAsManual))
-                    .on_hover_text(help::BARS_USE_AS_MANUAL)
+                    .on_hover_text(tr(Key::HelpBarsUseAsManual))
                     .clicked()
             {
                 bars.manual = s.insets.to_manual(s.size.0, s.size.1);
@@ -357,7 +364,7 @@ fn black_bars_section(
                     egui::Slider::new(&mut bars.threshold, BARS_THRESHOLD_RANGE)
                         .text(tr(Key::BarsThreshold)),
                 )
-                .on_hover_text(help::BARS_THRESHOLD);
+                .on_hover_text(tr(Key::HelpBarsThreshold));
                 let level = bars.threshold.min(255) as u8;
                 let (swatch, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
                 ui.painter().rect(
@@ -373,7 +380,7 @@ fn black_bars_section(
                     .text(tr(Key::BarsMinSize))
                     .suffix(" %"),
             )
-            .on_hover_text(help::BARS_MIN_SIZE);
+            .on_hover_text(tr(Key::HelpBarsMinSize));
         }
         BlackBarsMode::Manual => {
             let manual = &mut bars.manual;
@@ -388,7 +395,7 @@ fn black_bars_section(
                         .text(label)
                         .suffix(" %"),
                 )
-                .on_hover_text(help::BARS_MANUAL);
+                .on_hover_text(tr(Key::HelpBarsManual));
             }
         }
     }
@@ -396,7 +403,7 @@ fn black_bars_section(
     ui.separator();
     let glow = &mut config.bars_glow;
     ui.checkbox(&mut glow.enabled, tr(Key::GlowOnBars))
-        .on_hover_text(help::BARS_GLOW);
+        .on_hover_text(tr(Key::HelpBarsGlow));
     if glow.enabled {
         if config.capture.black_bars.mode == BlackBarsMode::Off {
             ui.colored_label(ui.visuals().warn_fg_color, tr(Key::BarsOffWarning));
@@ -406,12 +413,12 @@ fn black_bars_section(
             &mut glow.opacity,
             OPACITY_RANGE,
             tr(Key::BarsGlowOpacity),
-            help::BARS_GLOW_OPACITY,
+            tr(Key::HelpBarsGlowOpacity),
         );
         ui.checkbox(&mut glow.fade_on_hover, tr(Key::BarsGlowFade))
-            .on_hover_text(help::BARS_GLOW_FADE);
+            .on_hover_text(tr(Key::HelpBarsGlowFade));
         ui.checkbox(&mut glow.cutout_enabled, tr(Key::Cutout))
-            .on_hover_text(help::BARS_GLOW_CUTOUT);
+            .on_hover_text(tr(Key::HelpBarsGlowCutout));
         if glow.cutout_enabled {
             let cutout = &mut glow.cutout;
             for (value, label) in [
@@ -425,7 +432,7 @@ fn black_bars_section(
                         .text(label)
                         .suffix(" %"),
                 )
-                .on_hover_text(help::BARS_GLOW_CUTOUT);
+                .on_hover_text(tr(Key::HelpBarsGlowCutout));
             }
             ui.weak(tr(Key::CutoutHint));
         }
