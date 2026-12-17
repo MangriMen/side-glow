@@ -36,15 +36,15 @@ side_top = "Сверху"
 side_bottom = "Снизу"
 side_left = "Слева"
 side_right = "Справа"
-edge_top = "Верхний"
-edge_bottom = "Нижний"
-edge_left = "Левый"
-edge_right = "Правый"
+edge_top = "Сверху"
+edge_bottom = "Снизу"
+edge_left = "Слева"
+edge_right = "Справа"
 backing_transparent = "Прозрачная"
 backing_black = "Чёрная"
 mapping_stretch = "Растянуть"
 mapping_aligned = "По расположению"
-use_global = "Как в общих ({value})"
+use_global = "Как общее ({value})"
 global_value = "общее: {value}"
 
 # Окно настроек: разделы и кнопки
@@ -85,7 +85,7 @@ capture_fps = "Частота захвата (FPS)"
 sample_stride = "Брать каждый N-й пиксель"
 
 # Окно настроек: чёрные полосы
-use_as_manual = "Взять как ручные"
+use_as_manual = "Задать вручную"
 bars_threshold = "Чёрное до яркости"
 bars_min_size = "Наименьшая полоса"
 glow_on_bars = "Свечение на полосах"
@@ -97,7 +97,7 @@ cutout_hint = "Выделите область мышью на схеме выш
 
 # Окно настроек: выходы
 no_outputs = "Нет выходов. Подключите монитор рядом с захватываемым или добавьте выход вручную."
-output_title = "{target}: {edge} край {source}"
+output_title = "{target}: край {source} ({edge})"
 disconnected = " (отключён)"
 duplicate = " (дубликат, игнорируется)"
 remove = "Удалить"
