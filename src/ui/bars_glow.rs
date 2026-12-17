@@ -3,17 +3,17 @@
 //! `OverlayKind::BarsGlow`), so detecting the bars does not see it.
 
 use super::geometry::{cutout_in_window, rect_in_window};
-use super::glow_mesh::{MeshLook, MeshShape, glow_mesh};
-use super::glow_window::{FADE_MAX_STEP_SECS, animation_frame, eased, fade_step, still_fading};
+use super::glow::fade::{Fade, FadeStep};
+use super::glow::look::{GlowColors, GlowLook};
+use super::glow::repaint::Repaint;
+use super::glow_mesh::{MeshShape, glow_mesh};
 use super::hover::{HoverReader, Target};
 use super::overlay::{OverlayKind, OverlayState, overlay_builder};
 use crate::config::{BlackBarsConfig, Config, Cutout, Edge, GlowMode};
 use crate::display::layout::{BarRect, bar_rects};
 use crate::display::{MonitorInfo, PxRect};
 use crate::glow::bus::ColorBus;
-use crate::glow::color::adjust;
-use crate::glow::smoothing::Smoother;
-use crate::glow::{Rgb, SourceId, ZoneKey, bars_viewport_id};
+use crate::glow::{SourceId, ZoneKey, bars_viewport_id};
 use eframe::egui::{self, Shape};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -68,15 +68,8 @@ pub struct BarsGlowSpec {
     pub rect: PxRect,
     pub scale: f32,
     pub bars: BlackBarsConfig,
-    pub opacity: f32,
-    pub black_transparent: bool,
-    pub brightness: f32,
-    pub saturation: f32,
-    pub smoothing_ms: f32,
-    pub animation_frame: Duration,
-    /// A bar's glow fades out while the cursor is on that bar.
-    pub fade_on_hover: bool,
-    pub fade_ms: f32,
+    /// With `fade_on_hover`, a bar's glow fades out while the cursor is on that bar.
+    pub look: GlowLook,
     /// Where the glow is not drawn; `None` when that is off.
     pub cutout: Option<Cutout>,
 }
@@ -84,21 +77,17 @@ pub struct BarsGlowSpec {
 impl BarsGlowSpec {
     pub fn new(monitor: &MonitorInfo, config: &Config) -> Self {
         let source = SourceId::of(monitor);
-        let look = &config.look;
         Self {
             source,
             title: format!("SideGlow bars {:016x}", source.raw()),
             rect: monitor.rect,
             scale: monitor.scale,
             bars: config.capture.black_bars.clone(),
-            opacity: config.bars_glow.opacity,
-            black_transparent: look.black_transparent,
-            brightness: look.brightness,
-            saturation: look.saturation,
-            smoothing_ms: look.smoothing_ms,
-            animation_frame: animation_frame(config.capture.target_fps),
-            fade_on_hover: config.bars_glow.fade_on_hover,
-            fade_ms: look.fade_ms,
+            look: GlowLook {
+                opacity: config.bars_glow.opacity,
+                fade_on_hover: config.bars_glow.fade_on_hover,
+                ..GlowLook::of(&config.look, config.capture.target_fps)
+            },
             cutout: config.bars_glow.active_cutout(),
         }
     }
@@ -118,7 +107,7 @@ impl BarsGlowSpec {
 
     /// The bars for the cursor watcher (when a bar fades): in desktop pixels.
     pub fn hover_targets(&self, bus: &ColorBus) -> Vec<Target> {
-        if !self.fade_on_hover {
+        if !self.look.fade_on_hover {
             return Vec::new();
         }
         self.bars_now(bus)
@@ -260,18 +249,17 @@ impl BarsGlows {
     }
 }
 
+/// Each bar fades on its own: the cursor is on one bar at a time.
 #[derive(Default)]
 struct EdgeState {
-    smoother: Smoother,
-    /// Fade level; `None` until the bar is first drawn, which starts at its target.
-    fade: Option<f32>,
+    colors: GlowColors,
+    fade: Fade,
 }
 
 #[derive(Default)]
 struct BarsState {
     overlay: OverlayState,
     edges: [EdgeState; 4],
-    fade_time: Option<f64>,
 }
 
 /// A new window starts hidden and is excluded from the capture before it is shown.
@@ -338,14 +326,10 @@ fn render(
     if !visible {
         // Nothing is kept: what was smoothed is stale by the time the window is back.
         state.edges = Default::default();
-        state.fade_time = None;
         return;
     }
 
     let now = ctx.input(|i| i.time);
-    let dt = state
-        .fade_time
-        .map_or(0.0, |last| (now - last).clamp(0.0, FADE_MAX_STEP_SECS)) as f32;
     let window = ui.max_rect();
     let bars = spec.bars_now(bus);
     let (mut animating, mut fading) = (false, false);
@@ -364,23 +348,14 @@ fn render(
             continue;
         };
 
-        let target: Vec<Rgb> = colors
-            .iter()
-            .map(|&c| adjust(c, spec.brightness, spec.saturation))
-            .collect();
-        animating |= edge_state.smoother.step(&target, now, spec.smoothing_ms);
+        animating |= edge_state.colors.step(&colors, &spec.look, now);
 
-        let hovered = spec.fade_on_hover && hover.is_hovered(hover_key(spec.source, edge));
-        let fade_target = if hovered { 0.0 } else { 1.0 };
-        let level = fade_step(
-            edge_state.fade.unwrap_or(fade_target),
-            fade_target,
-            dt,
-            spec.fade_ms,
-        );
-        edge_state.fade = Some(level);
-        fading |= still_fading(level, fade_target);
-        let fade = eased(level);
+        let hovered = spec.look.fade_on_hover && hover.is_hovered(hover_key(spec.source, edge));
+        let FadeStep {
+            fade,
+            fading: edge_fading,
+        } = edge_state.fade.step(now, hovered, spec.look.fade_ms);
+        fading |= edge_fading;
         if fade <= 0.0 {
             continue;
         }
@@ -392,25 +367,15 @@ fn render(
             spread: None,
             hole: spec.cutout.map(|c| cutout_in_window(window, c)),
         };
-        let look = MeshLook {
-            backing: GlowMode::Overlay,
-            opacity: spec.opacity,
-            black_transparent: spec.black_transparent,
-            fade,
-        };
-        let mesh = glow_mesh(&shape, edge_state.smoother.colors(), &look);
+        let look = spec.look.mesh(GlowMode::Overlay, fade);
+        let mesh = glow_mesh(&shape, edge_state.colors.colors(), &look);
         // A cutout over the whole bar leaves no triangles (the vertices stay).
         if !mesh.indices.is_empty() {
             ui.painter().add(Shape::mesh(mesh));
         }
     }
-    state.fade_time = fading.then_some(now);
 
-    if fading {
-        ctx.request_repaint();
-    } else if animating {
-        ctx.request_repaint_after(spec.animation_frame);
-    }
+    Repaint::after_frame(fading, animating, spec.look.animation_frame).request(&ctx);
 }
 
 #[cfg(test)]
@@ -535,7 +500,7 @@ mod tests {
         assert_eq!(keys.len(), 2);
 
         let mut off = spec;
-        off.fade_on_hover = false;
+        off.look.fade_on_hover = false;
         assert!(off.hover_targets(&bus).is_empty());
     }
 
@@ -629,8 +594,7 @@ mod tests {
         let monitor = monitor_at(0);
         let window = BarsGlowWindow::new(spec_for(&monitor, manual(10.0, 0.0)));
         let state = window.state.lock();
-        assert!(state.fade_time.is_none());
-        assert!(state.edges.iter().all(|e| e.fade.is_none()));
+        assert!(state.edges.iter().all(|e| e.fade == Fade::default()));
     }
 
     /// The spec of one monitor after `change` to the default config (30 fps).

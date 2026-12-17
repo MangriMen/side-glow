@@ -281,7 +281,7 @@ impl SideGlowApp {
         // Before the windows are shown, so a new one starts in the right state.
         let mut watched: Vec<_> = specs
             .iter()
-            .filter(|s| s.fade_on_hover)
+            .filter(|s| s.look.fade_on_hover)
             .map(|s| (s.key.0, s.rect))
             .collect();
         watched.extend(bars_plan.hover_targets(&self.bus));
