@@ -1,0 +1,2 @@
+# Golden tests compare these byte for byte with what the app writes (LF).
+src/config/testdata/** text eol=lf

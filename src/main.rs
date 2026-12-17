@@ -49,15 +49,24 @@ fn main() {
 
 /// `--config <path>` or the `SIDEGLOW_CONFIG` variable.
 fn config_override() -> Option<std::path::PathBuf> {
-    let mut args = std::env::args_os().skip(1);
+    config_override_from(
+        std::env::args_os().skip(1),
+        std::env::var_os("SIDEGLOW_CONFIG"),
+    )
+}
+
+/// The pure part of `config_override`: `args` without the program name, `env` the variable.
+fn config_override_from(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+    env: Option<std::ffi::OsString>,
+) -> Option<std::path::PathBuf> {
+    let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if arg == "--config" {
             return args.next().map(Into::into);
         }
     }
-    std::env::var_os("SIDEGLOW_CONFIG")
-        .filter(|path| !path.is_empty())
-        .map(Into::into)
+    env.filter(|path| !path.is_empty()).map(Into::into)
 }
 
 fn run(instance: instance::Primary) -> eframe::Result<()> {
@@ -89,4 +98,38 @@ fn run(instance: instance::Primary) -> eframe::Result<()> {
             Ok(Box::new(SideGlowApp::new(cc, icon, instance)?))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::config_override_from;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    #[test]
+    fn the_config_path_comes_from_the_flag_then_the_env_var() {
+        let cases: [(&[&str], Option<&str>, Option<&str>); 9] = [
+            (&["--config", "a.toml"], None, Some("a.toml")),
+            // The flag wins over the variable, and the first flag wins.
+            (&["--config", "a.toml"], Some("env.toml"), Some("a.toml")),
+            (&["--config", "a", "--config", "b"], None, Some("a")),
+            (
+                &["--verbose", "x", "--config", "a.toml", "y"],
+                None,
+                Some("a.toml"),
+            ),
+            (&["--verbose", "x"], None, None),
+            (&[], Some("env.toml"), Some("env.toml")),
+            (&[], Some(""), None),
+            // Current behavior: a trailing `--config` gives nothing, not the variable.
+            (&["--config"], Some("env.toml"), None),
+            // `--config=path` is not recognized.
+            (&["--config=a.toml"], Some("env.toml"), Some("env.toml")),
+        ];
+        for (args, env, expected) in cases {
+            let found =
+                config_override_from(args.iter().map(OsString::from), env.map(OsString::from));
+            assert_eq!(found, expected.map(PathBuf::from), "{args:?} {env:?}");
+        }
+    }
 }

@@ -305,7 +305,7 @@ pub fn tr(key: Key) -> &'static str {
     en[index].unwrap_or_else(|| key.name())
 }
 
-/// `tr` with `{name}` replaced by the given values. A name that isn't given stays as it is.
+/// `tr` with `{name}` replaced by the given values.
 pub fn tr_args(key: Key, args: &[(&str, &dyn Display)]) -> String {
     let template = tr(key);
     // A renamed placeholder or a forgotten argument would show up as a literal `{name}`.
@@ -315,6 +315,12 @@ pub fn tr_args(key: Key, args: &[(&str, &dyn Display)]) -> String {
         "{} does not use all of its arguments",
         key.name()
     );
+    fill(template, args)
+}
+
+/// Replaces `{name}` in `template` in one pass, so a value is never expanded again.
+/// A name that isn't given stays as it is.
+fn fill(template: &str, args: &[(&str, &dyn Display)]) -> String {
     let mut out = String::with_capacity(template.len() + 16);
     let mut rest = template;
     while let Some(start) = rest.find('{') {
@@ -466,6 +472,28 @@ mod tests {
         assert!(text.contains("{error}"));
         // A name that isn't given stays as written.
         assert!(tr_args(Key::NoticeNewerVersion, &[]).contains("{version}"));
+    }
+
+    #[test]
+    fn fill_replaces_only_given_names_and_keeps_other_braces() {
+        let args: &[(&str, &dyn Display)] = &[("a", &1), ("b", &"x"), ("name", &"сбой")];
+        for (template, expected) in [
+            ("{a} and {a}", "1 and 1"),
+            ("{a} {unknown} {b}", "1 {unknown} x"),
+            ("Ошибка: {name}!", "Ошибка: сбой!"),
+            // Only lowercase ASCII and `_` make a name; a brace that opens none stays.
+            ("a {", "a {"),
+            ("a {name", "a {name"),
+            ("{}", "{}"),
+            ("{Name}", "{Name}"),
+            ("{a b}", "{a b}"),
+            ("{a1}", "{a1}"),
+            // Current behavior: doubled braces are not an escape.
+            ("{{a}}", "{1}"),
+            ("{a{b}", "{ax"),
+        ] {
+            assert_eq!(fill(template, args), expected, "{template}");
+        }
     }
 
     #[test]
