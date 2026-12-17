@@ -411,7 +411,13 @@ mod tests {
         }
 
         fn stop(self: Box<Self>) -> Result<(), String> {
+            // Gives up in the end, so a stop called where it must not be fails a test
+            // instead of hanging it.
+            let deadline = Instant::now() + Duration::from_secs(5);
             while self.0.stop_hangs.load(Ordering::SeqCst) {
+                if Instant::now() >= deadline {
+                    return Err("the stop hung".to_owned());
+                }
                 std::thread::sleep(Duration::from_millis(1));
             }
             self.0.stopped.store(true, Ordering::SeqCst);
