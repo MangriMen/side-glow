@@ -1,6 +1,6 @@
 use super::bars::{BarsTracker, DETECT_INTERVAL, detect};
+use super::plan::{SourcePlan, zone_geometry};
 use super::sampler::{StripSampler, ZoneSampler};
-use super::{SourcePlan, zone_geometry};
 use crate::config::BlackBarsMode;
 use crate::display::layout::{Insets, content_rect};
 use crate::glow::SourceId;
