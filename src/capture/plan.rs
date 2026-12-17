@@ -66,21 +66,21 @@ pub fn plan_sources(outputs: &[ResolvedOutput], target_fps: u32, stride: u32) ->
             spans: output.segments.source_spans(output.segment_count),
             project_spans: output.config.mapping == SegmentMapping::Aligned,
         };
-        plan_of(&mut plans, &output.source, || {
-            (target_fps, stride, output.bars.clone())
-        })
-        .zones
-        .push(zone);
+        plan_of(&mut plans, &output.source, target_fps, stride, &output.bars)
+            .zones
+            .push(zone);
     }
     plans
 }
 
-/// The plan of `monitor`, added at the end with no zones if there is none yet; `settings`
-/// gives its FPS, sample stride and bars.
+/// The plan of `monitor`; if there is none yet, one with these settings and no zones is
+/// added at the end.
 fn plan_of<'a>(
     plans: &'a mut Vec<SourcePlan>,
     monitor: &MonitorInfo,
-    settings: impl FnOnce() -> (u32, u32, BlackBarsConfig),
+    target_fps: u32,
+    sample_stride: u32,
+    bars: &BlackBarsConfig,
 ) -> &'a mut SourcePlan {
     if let Some(index) = plans
         .iter()
@@ -88,13 +88,12 @@ fn plan_of<'a>(
     {
         return &mut plans[index];
     }
-    let (target_fps, sample_stride, bars) = settings();
     plans.push(SourcePlan {
         monitor: monitor.clone(),
         source: SourceId::of(monitor),
         target_fps,
         sample_stride,
-        bars,
+        bars: bars.clone(),
         zones: Vec::new(),
     });
     plans.last_mut().expect("a plan was just added")
@@ -110,13 +109,13 @@ pub fn add_bars_zones(
     capture: &CaptureConfig,
 ) {
     for monitor in sources {
-        let plan = plan_of(plans, monitor, || {
-            (
-                capture.target_fps,
-                capture.sample_stride,
-                capture.black_bars.clone(),
-            )
-        });
+        let plan = plan_of(
+            plans,
+            monitor,
+            capture.target_fps,
+            capture.sample_stride,
+            &capture.black_bars,
+        );
         let source = plan.source;
         plan.zones.extend(Edge::ALL.map(|edge| ZonePlan {
             key: ZoneKey::Bars(source, edge),

@@ -195,7 +195,7 @@ impl ZoneSampler {
     ) -> Result<Vec<Rgb>> {
         let CopiedZone { order, spans } = self.copied.take().context("no zone was copied")?;
         let staging = self.staging.as_ref().context("no staging texture")?;
-        let colors = staging
+        staging
             .map(context, |data, row_pitch| {
                 let pixels = Pixels {
                     data,
@@ -206,8 +206,7 @@ impl ZoneSampler {
                 };
                 average_segments(&pixels, along_y, &spans, stride)
             })
-            .context("mapping staging texture")?;
-        Ok(colors)
+            .context("mapping staging texture")
     }
 }
 
@@ -219,8 +218,9 @@ impl ZoneSampler {
 pub struct StripSampler {
     columns: Option<Staging>,
     rows: Option<Staging>,
-    /// Size of the frame the lines were copied from, until they are read.
-    copied: Option<(u32, u32)>,
+    /// Lines were copied and not read yet. Their length is the frame size the staging
+    /// textures were made for.
+    copied: bool,
 }
 
 /// Brightness lines read from one frame.
@@ -233,12 +233,12 @@ pub struct Strips {
 
 impl StripSampler {
     pub fn is_copied(&self) -> bool {
-        self.copied.is_some()
+        self.copied
     }
 
     /// Forgets a copy that wasn't read.
     pub fn discard(&mut self) {
-        self.copied = None;
+        self.copied = false;
     }
 
     /// Queues the copy of the lines of `frame`.
@@ -248,7 +248,7 @@ impl StripSampler {
         context: &ID3D11DeviceContext,
         frame: &FrameTexture,
     ) -> Result<()> {
-        self.copied = None;
+        self.copied = false;
         let (width, height) = (frame.width, frame.height);
         if width == 0 || height == 0 {
             return Ok(());
@@ -256,7 +256,7 @@ impl StripSampler {
         let count = LINES as u32;
         let columns = ensure_staging(&mut self.columns, device, count, height, frame.format)?;
         let rows = ensure_staging(&mut self.rows, device, width, count, frame.format)?;
-        let frame = frame.texture;
+        let texture = frame.texture;
 
         for i in 0..LINES {
             let x = line_position(i, width);
@@ -279,25 +279,25 @@ impl StripSampler {
             };
             let (column, row) = (&raw const column, &raw const row);
             unsafe {
-                context.CopySubresourceRegion(columns, 0, i as u32, 0, 0, frame, 0, Some(column));
-                context.CopySubresourceRegion(rows, 0, 0, i as u32, 0, frame, 0, Some(row));
+                context.CopySubresourceRegion(columns, 0, i as u32, 0, 0, texture, 0, Some(column));
+                context.CopySubresourceRegion(rows, 0, 0, i as u32, 0, texture, 0, Some(row));
             }
         }
-        self.copied = Some((width, height));
+        self.copied = true;
         Ok(())
     }
 
     /// Reads back the lines queued by the last `copy`.
     pub fn read(&mut self, context: &ID3D11DeviceContext) -> Result<Option<Strips>> {
-        let Some((width, height)) = self.copied.take() else {
+        if !std::mem::take(&mut self.copied) {
             return Ok(None);
-        };
+        }
         let columns = self.columns.as_ref().context("no staging texture")?;
         let rows = self.rows.as_ref().context("no staging texture")?;
-        let (width, height, count) = (width as usize, height as usize, LINES);
+        // The columns are `count` pixels wide and as tall as the frame, the rows as wide as
+        // the frame and `count` rows tall.
+        let (width, height, count) = (rows.width as usize, columns.height as usize, LINES);
 
-        // The columns are `count` pixels wide and `height` rows tall, the rows `width` pixels
-        // wide and `count` rows tall.
         let column_lines = columns
             .map(context, |data, pitch| {
                 extract_columns(data, pitch, count, height)
