@@ -135,12 +135,21 @@ mod tests {
     use crate::display::layout::resolve;
     use crate::display::test_support::{Change, center_and_right, center_to_right};
 
-    fn capture(depth: u32, segments: u32) -> CaptureConfig {
-        CaptureConfig {
+    /// The sampling of a 1920×1080 monitor with zones `depth` px deep in `segments` segments.
+    fn sample(
+        insets: Insets,
+        depth: u32,
+        segments: u32,
+        cutout: Option<Cutout>,
+        in_bars: bool,
+    ) -> Sampling {
+        let capture = CaptureConfig {
             zone_depth_px: depth,
             segments,
             ..Default::default()
-        }
+        };
+        let source = SourceId::test(1);
+        bars_sampling(source, (1920, 1080), insets, &capture, cutout, in_bars)
     }
 
     fn zone(sampling: &Sampling, edge: Edge) -> &ZoneSpec {
@@ -149,119 +158,34 @@ mod tests {
 
     #[test]
     fn the_edges_are_sampled_inside_the_picture() {
-        let insets = Insets {
-            top: 100,
-            bottom: 100,
-            left: 0,
-            right: 0,
-        };
-        let s = bars_sampling(
-            SourceId::test(1),
-            (1920, 1080),
-            insets,
-            &capture(40, 6),
-            None,
-            true,
-        );
+        let s = sample(Insets::symmetric(100, 0), 40, 6, None, true);
         assert_eq!(s.zones.len(), 4);
         // The picture is y 100..980.
-        assert_eq!(
-            zone(&s, Edge::Top).rect,
-            PxRect {
-                left: 0,
-                top: 100,
-                right: 1920,
-                bottom: 140
-            }
-        );
-        assert_eq!(
-            zone(&s, Edge::Bottom).rect,
-            PxRect {
-                left: 0,
-                top: 940,
-                right: 1920,
-                bottom: 980
-            }
-        );
-        assert_eq!(
-            zone(&s, Edge::Left).rect,
-            PxRect {
-                left: 0,
-                top: 100,
-                right: 40,
-                bottom: 980
-            }
-        );
-        assert_eq!(
-            zone(&s, Edge::Right).rect,
-            PxRect {
-                left: 1880,
-                top: 100,
-                right: 1920,
-                bottom: 980
-            }
-        );
+        assert_eq!(zone(&s, Edge::Top).rect, PxRect::new(0, 100, 1920, 40));
+        assert_eq!(zone(&s, Edge::Bottom).rect, PxRect::new(0, 940, 1920, 40));
+        assert_eq!(zone(&s, Edge::Left).rect, PxRect::new(0, 100, 40, 880));
+        assert_eq!(zone(&s, Edge::Right).rect, PxRect::new(1880, 100, 40, 880));
         assert!(s.zones.iter().all(|z| z.segments == 6));
     }
 
     #[test]
     fn a_deep_area_stays_inside_a_small_picture() {
         // The picture is y 400..680, 280 px high.
-        let insets = Insets {
-            top: 400,
-            bottom: 400,
-            left: 0,
-            right: 0,
-        };
-        let s = bars_sampling(
-            SourceId::test(1),
-            (1920, 1080),
-            insets,
-            &capture(1000, 4),
-            None,
-            true,
-        );
+        let s = sample(Insets::symmetric(400, 0), 1000, 4, None, true);
         let top = zone(&s, Edge::Top).rect;
         assert_eq!((top.top, top.bottom), (400, 680));
     }
 
     #[test]
     fn the_bars_are_marked_only_while_the_layer_is_hidden_from_the_capture() {
-        let insets = Insets {
-            top: 100,
-            bottom: 100,
-            left: 0,
-            right: 0,
-        };
+        let insets = Insets::symmetric(100, 0);
         let cutout = Some(Cutout::default());
-        let shown = bars_sampling(
-            SourceId::test(1),
-            (1920, 1080),
-            insets,
-            &capture(40, 4),
-            cutout,
-            true,
-        );
+        let shown = sample(insets, 40, 4, cutout, true);
         assert_eq!(shown.bars.len(), 2);
-        assert_eq!(
-            shown.bars[0],
-            PxRect {
-                left: 0,
-                top: 0,
-                right: 1920,
-                bottom: 100
-            }
-        );
+        assert_eq!(shown.bars[0], PxRect::new(0, 0, 1920, 100));
         assert_eq!(shown.cutout, cutout);
 
-        let hidden = bars_sampling(
-            SourceId::test(1),
-            (1920, 1080),
-            insets,
-            &capture(40, 4),
-            cutout,
-            false,
-        );
+        let hidden = sample(insets, 40, 4, cutout, false);
         assert!(hidden.bars.is_empty());
         assert_eq!(hidden.cutout, None);
         // The sampled edges are inside the picture, so they stay.
@@ -270,14 +194,7 @@ mod tests {
 
     #[test]
     fn no_bars_no_marks_but_the_edges_of_the_whole_screen() {
-        let s = bars_sampling(
-            SourceId::test(1),
-            (1920, 1080),
-            Insets::default(),
-            &capture(40, 4),
-            None,
-            true,
-        );
+        let s = sample(Insets::default(), 40, 4, None, true);
         assert!(s.bars.is_empty());
         assert_eq!(zone(&s, Edge::Top).rect.top, 0);
         assert_eq!(zone(&s, Edge::Right).rect.right, 1920);

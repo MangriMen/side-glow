@@ -1,6 +1,6 @@
 //! Drawing of the zone preview, layer by layer.
 
-use super::layout::{Mark, PictureLayout, depth, legend_rows, sampled_edge_needs_label, summary};
+use super::layout::{Mark, PictureLayout, depth, legend_rows, summary};
 use super::primitives::{dashed_rect, hatch, legend, plate, segment_dividers};
 use super::spec::{PreviewSpec, Sampling, ZoneSpec};
 use crate::display::PxRect;
@@ -65,12 +65,7 @@ fn picture(painter: &egui::Painter, to_pt: &impl Fn(PxRect) -> Rect, layout: &Pi
         5.0,
     );
     for &(rect, thickness) in &layout.labeled_bars {
-        plate(
-            painter,
-            to_pt(rect).center(),
-            &format!("{thickness}{}", tr(Key::UnitPx)),
-            14.0,
-        );
+        plate(painter, to_pt(rect).center(), &px_label(thickness), 14.0);
     }
 }
 
@@ -98,13 +93,9 @@ fn bars_glow(
         let divider = Stroke::new(1.0, SAMPLING_COLOR.gamma_multiply(0.55));
         segment_dividers(painter, rect, zone, divider);
         dashed_rect(painter, rect, Stroke::new(1.5, SAMPLING_COLOR), 6.0, 4.0);
-        if sampled_edge_needs_label(spec, zone.edge) {
-            plate(
-                painter,
-                rect.center(),
-                &format!("{}{}", depth(zone), tr(Key::UnitPx)),
-                13.0,
-            );
+        // Where an output samples the same edge, its own label is enough.
+        if !spec.zones.iter().any(|z| z.edge == zone.edge) {
+            plate(painter, rect.center(), &px_label(depth(zone)), 13.0);
         }
     }
     if let Some(cutout) = sampling.cutout {
@@ -128,11 +119,11 @@ fn zones(painter: &egui::Painter, to_pt: &impl Fn(PxRect) -> Rect, zones: &[Zone
         segment_dividers(painter, rect, zone, divider);
         painter.rect_stroke(rect, 0.0, Stroke::new(2.0, ZONE_COLOR), StrokeKind::Inside);
         // The depth of the area, the part that is sampled across the edge.
-        plate(
-            painter,
-            rect.center(),
-            &format!("{}{}", depth(zone), tr(Key::UnitPx)),
-            13.0,
-        );
+        plate(painter, rect.center(), &px_label(depth(zone)), 13.0);
     }
+}
+
+/// A size in pixels, with the unit.
+fn px_label(px: impl std::fmt::Display) -> String {
+    format!("{px}{}", tr(Key::UnitPx))
 }

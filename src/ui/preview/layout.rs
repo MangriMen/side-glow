@@ -1,7 +1,7 @@
 //! What the zone preview marks, worked out from its spec in pixels of the monitor; no drawing.
 
 use super::spec::{PreviewSpec, ZoneSpec};
-use crate::config::{BlackBarsMode, Edge};
+use crate::config::BlackBarsMode;
 use crate::display::PxRect;
 use crate::display::layout::{FrameRect, Insets, bar_rects, content_rect};
 use crate::i18n::{Key, tr, tr_args};
@@ -41,12 +41,7 @@ impl PictureLayout {
             picture: content.to_px(),
             has_bars: content != FrameRect::whole(size.0, size.1),
             labeled_bars,
-            used: Insets {
-                top: content.top,
-                bottom: size.1 - content.bottom,
-                left: content.left,
-                right: size.0 - content.right,
-            },
+            used: content.insets_in(size.0, size.1),
         }
     }
 }
@@ -54,11 +49,6 @@ impl PictureLayout {
 /// The thickness of an area across its edge.
 pub(super) fn depth(zone: &ZoneSpec) -> i32 {
     zone.edge.across((zone.rect.width(), zone.rect.height()))
-}
-
-/// Where an output samples the same edge, its own label is enough.
-pub(super) fn sampled_edge_needs_label(spec: &PreviewSpec, edge: Edge) -> bool {
-    !spec.zones.iter().any(|z| z.edge == edge)
 }
 
 /// A row of the legend.
@@ -134,7 +124,7 @@ pub(super) fn summary(mode: BlackBarsMode, insets: Insets, has_bars: bool) -> St
 mod tests {
     use super::*;
     use crate::colors::SourceId;
-    use crate::config::{CaptureConfig, Cutout};
+    use crate::config::{CaptureConfig, Cutout, Edge};
     use crate::display::layout::max_inset;
     use crate::i18n::Lang;
     use crate::ui::preview::spec::{Sampling, bars_sampling};
@@ -215,62 +205,24 @@ mod tests {
         assert_eq!(
             layout.labeled_bars,
             [
-                (
-                    PxRect {
-                        left: 0,
-                        top: 0,
-                        right: 1920,
-                        bottom: 100
-                    },
-                    100
-                ),
-                (
-                    PxRect {
-                        left: 0,
-                        top: 980,
-                        right: 1920,
-                        bottom: 1080
-                    },
-                    100
-                ),
+                (PxRect::new(0, 0, 1920, 100), 100),
+                (PxRect::new(0, 980, 1920, 100), 100),
             ]
         );
         assert_eq!(layout.used, insets);
         assert!(layout.has_bars);
-        assert_eq!(
-            layout.picture,
-            PxRect {
-                left: 10,
-                top: 100,
-                right: 1920,
-                bottom: 980
-            }
-        );
+        assert_eq!(layout.picture, PxRect::new(10, 100, 1910, 880));
     }
 
     #[test]
     fn the_bars_are_clamped_as_the_capture_does() {
         let insets = Insets {
             top: 2000,
-            bottom: 0,
-            left: 0,
-            right: 0,
+            ..Insets::default()
         };
         let layout = PictureLayout::of(&spec(insets));
         assert_eq!(layout.used.top, max_inset(1080));
         assert_eq!(layout.picture.top, 432);
-    }
-
-    #[test]
-    fn sampled_edge_needs_label_only_without_an_output_on_it() {
-        let mut spec = spec(Insets::default());
-        spec.zones.push(ZoneSpec {
-            rect: PxRect::new(0, 0, 40, 1080),
-            segments: 4,
-            edge: Edge::Left,
-        });
-        assert!(!sampled_edge_needs_label(&spec, Edge::Left));
-        assert!(sampled_edge_needs_label(&spec, Edge::Top));
     }
 
     #[test]
@@ -282,8 +234,7 @@ mod tests {
         let insets = Insets {
             top: 100,
             bottom: 90,
-            left: 0,
-            right: 0,
+            ..Insets::default()
         };
         let text = summary(BlackBarsMode::Manual, insets, true);
         assert!(text.contains("100") && text.contains("90"), "{text}");
