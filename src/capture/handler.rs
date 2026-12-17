@@ -6,8 +6,7 @@ use crate::display::layout::{Insets, content_rect};
 use crate::glow::SourceId;
 use crate::glow::bus::{ColorBus, SourceBars};
 use parking_lot::{Condvar, Mutex};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext, ID3D11Multithread};
 use windows::core::Interface as _;
@@ -98,8 +97,8 @@ pub struct CaptureFlags {
     pub session_fps: u32,
     /// Whether the OS limits the frame rate (MinUpdateInterval) for this session.
     pub os_throttled: bool,
-    /// Set when the session is about to end by itself; see [`ZoneCapture::end`].
-    pub ended: Arc<AtomicBool>,
+    /// Why the session is about to end by itself; see [`ZoneCapture::end`].
+    pub ended: Arc<OnceLock<String>>,
 }
 
 /// What the capture callback and the late-frame thread share. The D3D11 immediate context
@@ -221,7 +220,7 @@ pub struct ZoneCapture {
     session_fps: u32,
     os_throttled: bool,
     device: ID3D11Device,
-    ended: Arc<AtomicBool>,
+    ended: Arc<OnceLock<String>>,
 }
 
 impl GraphicsCaptureApiHandler for ZoneCapture {
@@ -277,15 +276,15 @@ impl GraphicsCaptureApiHandler for ZoneCapture {
     ) -> Result<(), Self::Error> {
         // An error ends the session.
         let result = self.sample_frame(frame);
-        if result.is_err() {
-            self.end();
+        if let Err(err) = &result {
+            self.end(format!("{err:#}"));
         }
         result
     }
 
     fn on_closed(&mut self) -> Result<(), Self::Error> {
         log::info!("capture item closed");
-        self.end();
+        self.end("capture item closed".to_owned());
         Ok(())
     }
 }
@@ -296,8 +295,9 @@ impl ZoneCapture {
     /// Tells the UI, which would otherwise not notice on a still screen: dropping this
     /// handler can't do it, since the UI holds the handler until it has noticed. The thread
     /// is still running when the UI wakes, so the flag makes it look again until it ends.
-    fn end(&self) {
-        self.ended.store(true, Ordering::Release);
+    /// The reason is for when the thread gets stuck and its result never comes.
+    fn end(&self, reason: String) {
+        let _ = self.ended.set(reason);
         self.shared.close();
         self.shared.bus.wake();
     }

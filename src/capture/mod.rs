@@ -12,8 +12,7 @@ use crate::glow::{SourceId, ZoneKey};
 use handler::{CaptureFlags, ZoneCapture};
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use windows_capture::capture::{CaptureControl, GraphicsCaptureApiHandler};
 use windows_capture::graphics_capture_api::GraphicsCaptureApi;
@@ -179,9 +178,9 @@ struct Session {
     name: String,
     plan: Arc<Mutex<Arc<SourcePlan>>>,
     control: Option<CaptureControl<ZoneCapture, anyhow::Error>>,
-    /// Set by the running capture when it ends by itself. A new one for every start, so a
+    /// Set to the reason by the running capture when it ends by itself. A new one for every start, so a
     /// capture that is being stopped can't mark the next one.
-    ended: Arc<AtomicBool>,
+    ended: Arc<OnceLock<String>>,
     /// When `sync` first saw the running capture ending by itself.
     ending_since: Option<Instant>,
     /// FPS the running session was started with (its MinUpdateInterval).
@@ -302,8 +301,11 @@ impl CaptureService {
                 if now.duration_since(since) >= ENDING_TIMEOUT {
                     // Stuck on the way out (a GPU reset can do that): stop it off this
                     // thread and start anew, as if it had ended.
+                    // Its own result would come from the stuck thread, so the reason it
+                    // gave stands in for it.
+                    let reason = session.ended.get().cloned().unwrap_or_default();
                     session.stop(&mut self.stopper);
-                    session.on_ended("capture did not stop".to_owned(), now);
+                    session.on_ended(format!("{reason} (the capture did not stop)"), now);
                 }
             }
 
@@ -396,7 +398,7 @@ impl Session {
 
     /// The capture said it is ending by itself, and its thread hasn't ended yet.
     fn is_ending(&self) -> bool {
-        self.control.is_some() && self.ended.load(Ordering::Acquire)
+        self.control.is_some() && self.ended.get().is_some()
     }
 
     /// The capture ended on its own: schedule a start, later after repeated failures.
