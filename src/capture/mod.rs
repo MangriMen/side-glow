@@ -1,4 +1,5 @@
-//! Screen capture: plans what to sample, runs the capture sessions and reads the zones back from the GPU.
+//! Screen capture: plans what to sample, runs the capture sessions and reads the zones back
+//! from the GPU.
 
 mod average;
 pub mod bars;

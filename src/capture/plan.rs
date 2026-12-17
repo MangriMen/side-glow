@@ -1,4 +1,5 @@
-//! What to capture: the zones of each source monitor, planned from the resolved outputs. Pure: no capture API.
+//! What to capture: the zones of each source monitor, planned from the resolved outputs.
+//! Pure: no capture API.
 
 use crate::config::{BlackBarsConfig, CaptureConfig, Edge, SegmentMapping};
 use crate::display::MonitorInfo;
@@ -9,6 +10,8 @@ use crate::glow::{SourceId, ZoneKey};
 #[derive(Clone, Debug, PartialEq)]
 pub struct SourcePlan {
     pub monitor: MonitorInfo,
+    /// `SourceId::of(&monitor)`, worked out once here rather than on every frame.
+    pub source: SourceId,
     pub target_fps: u32,
     pub sample_stride: u32,
     /// Black bars around the picture; the zones are placed inside it.
@@ -63,21 +66,38 @@ pub fn plan_sources(outputs: &[ResolvedOutput], target_fps: u32, stride: u32) ->
             spans: output.segments.source_spans(output.segment_count),
             project_spans: output.config.mapping == SegmentMapping::Aligned,
         };
-        match plans
-            .iter_mut()
-            .find(|p| p.monitor.handle == output.source.handle)
-        {
-            Some(plan) => plan.zones.push(zone),
-            None => plans.push(SourcePlan {
-                monitor: output.source.clone(),
-                target_fps,
-                sample_stride: stride,
-                bars: output.bars.clone(),
-                zones: vec![zone],
-            }),
-        }
+        plan_of(&mut plans, &output.source, || {
+            (target_fps, stride, output.bars.clone())
+        })
+        .zones
+        .push(zone);
     }
     plans
+}
+
+/// The plan of `monitor`, added at the end with no zones if there is none yet; `settings`
+/// gives its FPS, sample stride and bars.
+fn plan_of<'a>(
+    plans: &'a mut Vec<SourcePlan>,
+    monitor: &MonitorInfo,
+    settings: impl FnOnce() -> (u32, u32, BlackBarsConfig),
+) -> &'a mut SourcePlan {
+    if let Some(index) = plans
+        .iter()
+        .position(|p| p.monitor.handle == monitor.handle)
+    {
+        return &mut plans[index];
+    }
+    let (target_fps, sample_stride, bars) = settings();
+    plans.push(SourcePlan {
+        monitor: monitor.clone(),
+        source: SourceId::of(monitor),
+        target_fps,
+        sample_stride,
+        bars,
+        zones: Vec::new(),
+    });
+    plans.last_mut().expect("a plan was just added")
 }
 
 /// Adds the four edges of the picture of every monitor in `sources` to its plan, for the
@@ -90,26 +110,21 @@ pub fn add_bars_zones(
     capture: &CaptureConfig,
 ) {
     for monitor in sources {
-        let zones = Edge::ALL.map(|edge| ZonePlan {
-            key: ZoneKey::Bars(SourceId::of(monitor), edge),
+        let plan = plan_of(plans, monitor, || {
+            (
+                capture.target_fps,
+                capture.sample_stride,
+                capture.black_bars.clone(),
+            )
+        });
+        let source = plan.source;
+        plan.zones.extend(Edge::ALL.map(|edge| ZonePlan {
+            key: ZoneKey::Bars(source, edge),
             edge,
             depth_px: capture.zone_depth_px,
             spans: even_spans(capture.segments),
             project_spans: false,
-        });
-        match plans
-            .iter_mut()
-            .find(|p| p.monitor.handle == monitor.handle)
-        {
-            Some(plan) => plan.zones.extend(zones),
-            None => plans.push(SourcePlan {
-                monitor: monitor.clone(),
-                target_fps: capture.target_fps,
-                sample_stride: capture.sample_stride,
-                bars: capture.black_bars.clone(),
-                zones: zones.into(),
-            }),
-        }
+        }));
     }
 }
 
@@ -313,6 +328,7 @@ mod tests {
         assert!(matches!(zones[0].key, ZoneKey::Output(_)));
 
         let handle = SourceId::of(&plans[0].monitor);
+        assert_eq!(plans[0].source, handle);
         let bars: Vec<_> = zones[1..].iter().map(|z| (z.key, z.edge)).collect();
         for edge in Edge::ALL {
             assert!(bars.contains(&(ZoneKey::Bars(handle, edge), edge)));

@@ -28,15 +28,40 @@ pub struct ZoneSampler {
     copied: Option<CopiedZone>,
 }
 
-/// What was copied: its layout, and the segments to average, which are fixed when the zone
-/// is copied so that a read that comes later (a late frame) can't mix them with a newer
-/// picture rectangle.
+/// What was copied (its size is the size of the staging texture): its channel order, and the
+/// segments to average, which are fixed when the zone is copied so that a read that comes
+/// later (a late frame) can't mix them with a newer picture rectangle.
 struct CopiedZone {
-    width: u32,
-    height: u32,
     order: ChannelOrder,
     /// Segments along the zone, as fractions of the zone.
     spans: Vec<(f32, f32)>,
+}
+
+/// A captured frame, with its description read and its format checked once for all the
+/// copies made from it.
+pub struct FrameTexture<'a> {
+    texture: &'a ID3D11Texture2D,
+    width: u32,
+    height: u32,
+    format: DXGI_FORMAT,
+    order: ChannelOrder,
+}
+
+impl<'a> FrameTexture<'a> {
+    pub fn new(texture: &'a ID3D11Texture2D) -> Result<Self> {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: plain COM call on a live texture, writing into a local.
+        unsafe { texture.GetDesc(&raw mut desc) };
+        let order = channel_order(desc.Format)
+            .with_context(|| format!("unsupported frame format {:?}", desc.Format))?;
+        Ok(Self {
+            texture,
+            width: desc.Width,
+            height: desc.Height,
+            format: desc.Format,
+            order,
+        })
+    }
 }
 
 struct Staging {
@@ -44,6 +69,33 @@ struct Staging {
     width: u32,
     height: u32,
     format: DXGI_FORMAT,
+}
+
+impl Staging {
+    /// Maps the texture for reading, waiting for the GPU to finish copying into it, and
+    /// passes its bytes and row pitch to `read`. The texture is unmapped before returning.
+    fn map<T>(
+        &self,
+        context: &ID3D11DeviceContext,
+        read: impl FnOnce(&[u8], usize) -> T,
+    ) -> windows::core::Result<T> {
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: a staging texture with CPU read access, on the context it was copied with.
+        unsafe { context.Map(&self.texture, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))? };
+        let pitch = mapped.RowPitch as usize;
+        // SAFETY: the mapped texture is `width` pixels of 4 bytes wide and `height` rows
+        // tall, `pitch` bytes apart; the last row is not padded up to the pitch.
+        let data = unsafe {
+            std::slice::from_raw_parts(
+                mapped.pData.cast::<u8>(),
+                pitch * (self.height as usize - 1) + self.width as usize * 4,
+            )
+        };
+        let value = read(data, pitch);
+        // SAFETY: mapped above; `data` is not used past this point.
+        unsafe { context.Unmap(&self.texture, 0) };
+        Ok(value)
+    }
 }
 
 /// A capture zone inside the frame: `(x0, y0, x1, y1)`, end-exclusive.
@@ -97,19 +149,14 @@ impl ZoneSampler {
         &mut self,
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
-        frame: &ID3D11Texture2D,
+        frame: &FrameTexture,
         zone: Zone,
         spans: Vec<(f32, f32)>,
     ) -> Result<()> {
         self.copied = None;
         let (x0, y0, x1, y1) = zone;
         let (width, height) = (x1 - x0, y1 - y0);
-
-        let mut frame_desc = D3D11_TEXTURE2D_DESC::default();
-        unsafe { frame.GetDesc(&raw mut frame_desc) };
-        let order = channel_order(frame_desc.Format)
-            .with_context(|| format!("unsupported frame format {:?}", frame_desc.Format))?;
-        let staging = ensure_staging(&mut self.staging, device, width, height, frame_desc.Format)?;
+        let staging = ensure_staging(&mut self.staging, device, width, height, frame.format)?;
 
         let region = D3D11_BOX {
             left: x0,
@@ -120,12 +167,19 @@ impl ZoneSampler {
             back: 1,
         };
         unsafe {
-            context.CopySubresourceRegion(staging, 0, 0, 0, 0, frame, 0, Some(&raw const region));
+            context.CopySubresourceRegion(
+                staging,
+                0,
+                0,
+                0,
+                0,
+                frame.texture,
+                0,
+                Some(&raw const region),
+            );
         }
         self.copied = Some(CopiedZone {
-            width,
-            height,
-            order,
+            order: frame.order,
             spans,
         });
         Ok(())
@@ -139,35 +193,20 @@ impl ZoneSampler {
         along_y: bool,
         stride: u32,
     ) -> Result<Vec<Rgb>> {
-        let CopiedZone {
-            width,
-            height,
-            order,
-            spans,
-        } = self.copied.take().context("no zone was copied")?;
-        let staging = &self.staging.as_ref().context("no staging texture")?.texture;
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        unsafe {
-            context
-                .Map(staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))
-                .context("mapping staging texture")?;
-        }
-
-        let pixels = Pixels {
-            // The last row is not padded up to the full pitch.
-            data: unsafe {
-                std::slice::from_raw_parts(
-                    mapped.pData.cast::<u8>(),
-                    (mapped.RowPitch * (height - 1) + width * 4) as usize,
-                )
-            },
-            width,
-            height,
-            row_pitch: mapped.RowPitch as usize,
-            order,
-        };
-        let colors = average_segments(&pixels, along_y, &spans, stride);
-        unsafe { context.Unmap(staging, 0) };
+        let CopiedZone { order, spans } = self.copied.take().context("no zone was copied")?;
+        let staging = self.staging.as_ref().context("no staging texture")?;
+        let colors = staging
+            .map(context, |data, row_pitch| {
+                let pixels = Pixels {
+                    data,
+                    width: staging.width,
+                    height: staging.height,
+                    row_pitch,
+                    order,
+                };
+                average_segments(&pixels, along_y, &spans, stride)
+            })
+            .context("mapping staging texture")?;
         Ok(colors)
     }
 }
@@ -207,20 +246,17 @@ impl StripSampler {
         &mut self,
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
-        frame: &ID3D11Texture2D,
+        frame: &FrameTexture,
     ) -> Result<()> {
         self.copied = None;
-        let mut desc = D3D11_TEXTURE2D_DESC::default();
-        unsafe { frame.GetDesc(&raw mut desc) };
-        channel_order(desc.Format)
-            .with_context(|| format!("unsupported frame format {:?}", desc.Format))?;
-        let (width, height) = (desc.Width, desc.Height);
+        let (width, height) = (frame.width, frame.height);
         if width == 0 || height == 0 {
             return Ok(());
         }
         let count = LINES as u32;
-        let columns = ensure_staging(&mut self.columns, device, count, height, desc.Format)?;
-        let rows = ensure_staging(&mut self.rows, device, width, count, desc.Format)?;
+        let columns = ensure_staging(&mut self.columns, device, count, height, frame.format)?;
+        let rows = ensure_staging(&mut self.rows, device, width, count, frame.format)?;
+        let frame = frame.texture;
 
         for i in 0..LINES {
             let x = line_position(i, width);
@@ -256,38 +292,22 @@ impl StripSampler {
         let Some((width, height)) = self.copied.take() else {
             return Ok(None);
         };
-        let columns = &self.columns.as_ref().context("no staging texture")?.texture;
-        let rows = &self.rows.as_ref().context("no staging texture")?.texture;
+        let columns = self.columns.as_ref().context("no staging texture")?;
+        let rows = self.rows.as_ref().context("no staging texture")?;
         let (width, height, count) = (width as usize, height as usize, LINES);
 
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        unsafe {
-            context
-                .Map(columns, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))
-                .context("mapping the staging texture of the columns")?;
-        }
-        let pitch = mapped.RowPitch as usize;
-        // SAFETY: the texture is `count` pixels wide and `height` rows tall; the last row is
-        // not padded up to the pitch.
-        let data = unsafe {
-            std::slice::from_raw_parts(mapped.pData.cast::<u8>(), pitch * (height - 1) + count * 4)
-        };
-        let column_lines = extract_columns(data, pitch, count, height);
-        unsafe { context.Unmap(columns, 0) };
-
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        unsafe {
-            context
-                .Map(rows, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))
-                .context("mapping the staging texture of the rows")?;
-        }
-        let pitch = mapped.RowPitch as usize;
-        // SAFETY: as above, `width` pixels wide and `count` rows tall.
-        let data = unsafe {
-            std::slice::from_raw_parts(mapped.pData.cast::<u8>(), pitch * (count - 1) + width * 4)
-        };
-        let row_lines = extract_rows(data, pitch, width, count);
-        unsafe { context.Unmap(rows, 0) };
+        // The columns are `count` pixels wide and `height` rows tall, the rows `width` pixels
+        // wide and `count` rows tall.
+        let column_lines = columns
+            .map(context, |data, pitch| {
+                extract_columns(data, pitch, count, height)
+            })
+            .context("mapping the staging texture of the columns")?;
+        let row_lines = rows
+            .map(context, |data, pitch| {
+                extract_rows(data, pitch, width, count)
+            })
+            .context("mapping the staging texture of the rows")?;
 
         Ok(Some(Strips {
             columns: column_lines,
