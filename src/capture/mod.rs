@@ -178,8 +178,8 @@ struct Session {
     name: String,
     plan: Arc<Mutex<Arc<SourcePlan>>>,
     control: Option<CaptureControl<ZoneCapture, anyhow::Error>>,
-    /// Set to the reason by the running capture when it ends by itself. A new one for every start, so a
-    /// capture that is being stopped can't mark the next one.
+    /// Set to the reason by the running capture when it ends by itself. A new one for every
+    /// start, so a capture that is being stopped can't mark the next one.
     ended: Arc<OnceLock<String>>,
     /// When `sync` first saw the running capture ending by itself.
     ending_since: Option<Instant>,
