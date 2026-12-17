@@ -275,15 +275,6 @@ impl Edge {
     pub fn is_vertical(self) -> bool {
         matches!(self, Self::Left | Self::Right)
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Left => "Left",
-            Self::Right => "Right",
-            Self::Top => "Top",
-            Self::Bottom => "Bottom",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -300,13 +291,6 @@ pub enum GlowMode {
 
 impl GlowMode {
     pub const ALL: [Self; 2] = [Self::Overlay, Self::Dedicated];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Overlay => "Transparent",
-            Self::Dedicated => "Black",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,13 +303,6 @@ pub enum SegmentMapping {
 
 impl SegmentMapping {
     pub const ALL: [Self; 2] = [Self::Stretch, Self::Aligned];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Stretch => "Stretch",
-            Self::Aligned => "Aligned",
-        }
-    }
 }
 
 /// Identifies a physical monitor across reboots and reconnects.

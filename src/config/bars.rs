@@ -27,14 +27,6 @@ pub enum BlackBarsMode {
 
 impl BlackBarsMode {
     pub const ALL: [Self; 3] = [Self::Off, Self::Auto, Self::Manual];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Auto => "Auto",
-            Self::Manual => "Manual",
-        }
-    }
 }
 
 /// Bars on each side, in percent of the frame size.

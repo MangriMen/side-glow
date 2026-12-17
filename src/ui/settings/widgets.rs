@@ -1,10 +1,52 @@
 //! Small reusable controls.
 
 use super::help;
-use crate::config::MonitorId;
+use crate::config::{BlackBarsMode, Edge, GlowMode, MonitorId, SegmentMapping};
 use crate::display::MonitorInfo;
+use crate::i18n::{Key, tr, tr_args};
 use eframe::egui::{self, emath::Numeric};
+use std::borrow::Cow;
 use std::ops::RangeInclusive;
+
+pub fn edge_label(edge: Edge) -> &'static str {
+    tr(match edge {
+        Edge::Left => Key::EdgeLeft,
+        Edge::Right => Key::EdgeRight,
+        Edge::Top => Key::EdgeTop,
+        Edge::Bottom => Key::EdgeBottom,
+    })
+}
+
+pub fn backing_label(mode: GlowMode) -> &'static str {
+    tr(match mode {
+        GlowMode::Overlay => Key::BackingTransparent,
+        GlowMode::Dedicated => Key::BackingBlack,
+    })
+}
+
+pub fn mapping_label(mapping: SegmentMapping) -> &'static str {
+    tr(match mapping {
+        SegmentMapping::Stretch => Key::MappingStretch,
+        SegmentMapping::Aligned => Key::MappingAligned,
+    })
+}
+
+pub fn bars_mode_label(mode: BlackBarsMode) -> &'static str {
+    tr(match mode {
+        BlackBarsMode::Off => Key::Off,
+        BlackBarsMode::Auto => Key::Auto,
+        BlackBarsMode::Manual => Key::Manual,
+    })
+}
+
+pub fn on_off_label(on: bool) -> &'static str {
+    tr(if on { Key::On } else { Key::Off })
+}
+
+/// "Use global (value)": an output option that follows the common setting.
+pub fn use_global_label(value: &str) -> String {
+    tr_args(Key::UseGlobal, &[("value", &value)])
+}
 
 pub fn slider<T: Numeric>(
     ui: &mut egui::Ui,
@@ -40,7 +82,7 @@ pub fn override_slider<T: Numeric + std::fmt::Display>(
                 ui.add(egui::Slider::new(v, range));
             }
             None => {
-                ui.weak(format!("global: {global}"));
+                ui.weak(tr_args(Key::GlobalValue, &[("value", &global)]));
             }
         }
     });
@@ -53,7 +95,7 @@ pub fn combo<T: Copy + PartialEq>(
     help: &str,
     value: &mut T,
     options: &[T],
-    name: impl Fn(T) -> &'static str,
+    name: impl Fn(T) -> Cow<'static, str>,
 ) {
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt(id)
