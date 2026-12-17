@@ -23,8 +23,7 @@ pub fn zone_rect(output: &ResolvedOutput, insets: Insets) -> PxRect {
             start + ((end - start) as f32 * t).round() as u32
         };
         let (from, to) = output.segments.source;
-        let (x, y) = edge.to_xy((at(from), at(to)), edge.across(zone.ranges()));
-        zone = FrameRect::from_ranges(x, y);
+        zone = FrameRect::from_ranges(edge.to_xy((at(from), at(to)), edge.across(zone.ranges())));
     }
     zone.to_px().translated(src.left, src.top)
 }

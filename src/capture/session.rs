@@ -38,12 +38,12 @@ fn retry_delay(failures: u32) -> Duration {
         .min(ERROR_RETRY_MAX)
 }
 
-/// Sessions are told apart by the monitor handle and its device path: Windows reuses
-/// handle values when the display configuration changes.
+/// Sessions are told apart by `MonitorInfo::identity`.
 type SessionKey = (isize, String);
 
 fn session_key(monitor: &MonitorInfo) -> SessionKey {
-    (monitor.handle, monitor.id.device_path.clone())
+    let (handle, device_path) = monitor.identity();
+    (handle, device_path.to_owned())
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -26,8 +26,8 @@ impl FrameRect {
         }
     }
 
-    /// The rectangle over an x and a y range, each `(start, end)`.
-    pub const fn from_ranges((left, right): (u32, u32), (top, bottom): (u32, u32)) -> Self {
+    /// The rectangle over an x and a y range, each `(start, end)`; inverse of `ranges`.
+    pub const fn from_ranges(((left, right), (top, bottom)): ((u32, u32), (u32, u32))) -> Self {
         Self {
             left,
             top,
@@ -84,8 +84,7 @@ pub fn capture_zone_in(content: FrameRect, edge: Edge, depth: u32) -> FrameRect 
     } else {
         (start, start + depth)
     };
-    let (x, y) = edge.to_xy(edge.along(ranges), across);
-    FrameRect::from_ranges(x, y)
+    FrameRect::from_ranges(edge.to_xy(edge.along(ranges), across))
 }
 
 /// A black bar of a monitor, where the glow on the bars is drawn.
@@ -103,21 +102,14 @@ pub struct BarRect {
 /// `Edge::ALL`; the sides without a bar are left out. The left and right bars are as high
 /// as the picture, so the top and bottom bars take the corners (and span the whole width).
 pub fn bar_rects((width, height): (u32, u32), insets: Insets) -> Vec<BarRect> {
-    let FrameRect {
-        left: x0,
-        top: y0,
-        right: x1,
-        bottom: y1,
-    } = content_rect(width, height, insets);
+    let c = content_rect(width, height, insets);
+    let (x0, y0, x1, y1) = (c.left, c.top, c.right, c.bottom);
     let w = width.max(1) as f32;
-    let rect = |left, top, right, bottom| {
-        FrameRect {
-            left,
-            top,
-            right,
-            bottom,
-        }
-        .to_px()
+    let rect = |left: u32, top: u32, right: u32, bottom: u32| PxRect {
+        left: left as i32,
+        top: top as i32,
+        right: right as i32,
+        bottom: bottom as i32,
     };
     let across = (x0 as f32 / w, x1 as f32 / w);
     let mut bars = Vec::new();

@@ -73,11 +73,17 @@ pub struct MonitorInfo {
 }
 
 impl MonitorInfo {
-    /// Whether `other` is this monitor as the display configuration of the moment knows it:
-    /// the same handle and device path. Capture sessions and `SourceId` tell monitors apart the
-    /// same way; a saved `MonitorId` is matched to a monitor with `MonitorId::matches` instead.
+    /// What tells connected monitors apart: the handle and the device path. The handle alone
+    /// is not enough, as Windows reuses handle values when the display configuration changes.
+    /// Capture sessions and `SourceId` are keyed by it. A saved `MonitorId` is matched to a
+    /// monitor with `MonitorId::matches` instead.
+    pub fn identity(&self) -> (isize, &str) {
+        (self.handle, &self.id.device_path)
+    }
+
+    /// Whether `other` is this monitor, by `identity`.
     pub fn is_same_monitor(&self, other: &Self) -> bool {
-        self.handle == other.handle && self.id.device_path == other.id.device_path
+        self.identity() == other.identity()
     }
 }
 

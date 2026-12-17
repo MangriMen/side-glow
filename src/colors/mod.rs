@@ -10,9 +10,9 @@ use crate::display::MonitorInfo;
 /// Linear-light RGB in `0.0..=1.0`.
 pub type Rgb = [f32; 3];
 
-/// Identity of a capture session's monitor: its handle and device path, as the sessions are
-/// told apart. Windows reuses handle values when the display configuration changes, so a
-/// late write of an old session lands on a key nothing reads any more.
+/// Identity of a capture session's monitor, `MonitorInfo::identity` hashed. Windows reuses
+/// handle values when the display configuration changes, so a late write of an old session
+/// lands on a key nothing reads any more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SourceId(u64);
 
@@ -21,7 +21,7 @@ impl SourceId {
         use std::hash::{Hash, Hasher};
         // `DefaultHasher::new()` has fixed keys: equal input gives equal ids within a run.
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (monitor.handle, &monitor.id.device_path).hash(&mut hasher);
+        monitor.identity().hash(&mut hasher);
         Self(hasher.finish())
     }
 

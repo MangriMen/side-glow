@@ -42,7 +42,8 @@ pub fn zone_geometry(
         return (rect, zone.spans.clone());
     }
     let (start, end) = zone.edge.along(content.ranges());
-    let project = |f| project_onto_content(f, zone.edge.along(frame), start, end - start);
+    let len = zone.edge.along(frame);
+    let project = |f| project_onto_content(f, len, start, end - start);
     let spans = zone
         .spans
         .iter()

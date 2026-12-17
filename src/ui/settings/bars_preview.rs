@@ -229,12 +229,7 @@ fn scheme(
 ) {
     let (width, height) = source.size;
     let content = content_rect(width, height, source.insets);
-    let FrameRect {
-        left: x0,
-        top: y0,
-        right: x1,
-        bottom: y1,
-    } = content;
+    let (x0, y0, x1, y1) = (content.left, content.top, content.right, content.bottom);
     let aspect = width as f32 / height as f32;
     let (mut w, mut h) = (MAX_HEIGHT * aspect, MAX_HEIGHT);
     if w > ui.available_width() {
