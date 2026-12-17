@@ -1,12 +1,12 @@
 //! The scaled-down picture of the desktop at the top of the settings.
 
-use super::help;
 use crate::config::{Config, Edge, MonitorId};
 use crate::display::layout::{ResolvedOutput, source_monitors};
 use crate::display::{MonitorInfo, PxRect};
 use crate::glow::ZoneKey;
 use crate::glow::bus::ColorBus;
 use crate::glow::color::{adjust, to_color32};
+use crate::i18n::{Key, tr};
 use eframe::egui::{self, Align2, FontId, Rect, Sense, StrokeKind};
 
 /// Scaled-down picture of the virtual desktop. Captured monitors are highlighted, and
@@ -97,9 +97,9 @@ pub fn monitor_map(
     }
 
     let hint = if config.auto_layout {
-        help::MAP_AUTO
+        tr(Key::HelpMapAuto)
     } else {
-        help::MAP_MANUAL
+        tr(Key::HelpMapManual)
     };
     let response = response.on_hover_text(hint);
     if config.auto_layout && response.clicked() {

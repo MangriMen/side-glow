@@ -1,6 +1,5 @@
 //! Small reusable controls.
 
-use super::help;
 use crate::config::{BlackBarsMode, Edge, GlowMode, MonitorId, SegmentMapping};
 use crate::display::MonitorInfo;
 use crate::i18n::{Key, tr, tr_args};
@@ -71,7 +70,7 @@ pub fn override_slider<T: Numeric + std::fmt::Display>(
         let mut enabled = value.is_some();
         if ui
             .checkbox(&mut enabled, label)
-            .on_hover_text(help::OVERRIDES)
+            .on_hover_text(tr(Key::HelpOverrides))
             .changed()
         {
             // Start from the current global value, so ticking the box changes nothing yet.
