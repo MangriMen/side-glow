@@ -330,7 +330,12 @@ fn paint(ui: &egui::Ui, spec: &PreviewSpec) {
             ));
             // Where an output samples the same edge, its own label is enough.
             if !spec.zones.iter().any(|z| z.edge == zone.edge) {
-                plate(painter, rect.center(), &format!("{} px", depth(zone)), 13.0);
+                plate(
+                    painter,
+                    rect.center(),
+                    &format!("{}{}", depth(zone), tr(Key::UnitPx)),
+                    13.0,
+                );
             }
         }
         if let Some(cutout) = sampling.cutout {
