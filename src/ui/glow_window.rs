@@ -1,29 +1,19 @@
 //! The glow itself: one borderless window covering the target monitor per output.
 
-use super::glow_mesh::{MeshLook, MeshShape, glow_mesh};
+use super::glow::fade::{Fade, FadeStep};
+use super::glow::look::{GlowColors, GlowLook};
+use super::glow::repaint::Repaint;
+use super::glow_mesh::{MeshShape, glow_mesh};
 use super::hover::HoverReader;
 use super::overlay::{OverlayKind, OverlayState, overlay_builder};
 use crate::config::{Edge, GlowMode, LookConfig, OutputKey};
 use crate::display::PxRect;
 use crate::display::layout::{ResolvedOutput, SegmentLayout};
 use crate::glow::bus::ColorBus;
-use crate::glow::color::adjust;
-use crate::glow::smoothing::Smoother;
-use crate::glow::{Rgb, ZoneKey, glow_viewport_id};
+use crate::glow::{ZoneKey, glow_viewport_id};
 use eframe::egui::{self, Color32, Shape};
 use parking_lot::Mutex;
 use std::sync::Arc;
-use std::time::Duration;
-
-/// Highest frame rate while smoothing towards new colors. A soft glow gains nothing from
-/// the monitor's full refresh rate, and each repaint presents a full-screen window.
-const MAX_ANIMATION_FPS: u32 = 60;
-
-/// Smoothing interpolates between colors that arrive `capture_fps` times a second, so twice
-/// that rate is already smooth, and a lower capture rate saves redraws.
-pub fn animation_frame(capture_fps: u32) -> Duration {
-    Duration::from_secs(1) / (capture_fps.saturating_mul(2)).clamp(1, MAX_ANIMATION_FPS)
-}
 
 /// Everything needed to draw one glow window; rebuilt whenever the config changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,17 +26,9 @@ pub struct GlowSpec {
     pub anchor: Edge,
     pub segments: SegmentLayout,
     pub mode: GlowMode,
-    pub opacity: f32,
-    /// Overlay only: dark parts of the glow fade out instead of dimming the neighbour.
-    pub black_transparent: bool,
     pub spread: f32,
-    pub brightness: f32,
-    pub saturation: f32,
-    pub smoothing_ms: f32,
-    pub animation_frame: Duration,
-    /// The glow fades out while the cursor is on this window's monitor.
-    pub fade_on_hover: bool,
-    pub fade_ms: f32,
+    /// With `fade_on_hover`, the glow fades while the cursor is on this window's monitor.
+    pub look: GlowLook,
 }
 
 impl GlowSpec {
@@ -60,50 +42,21 @@ impl GlowSpec {
             anchor: config.source_edge.opposite(),
             segments: output.segments,
             mode: config.effective_mode(look),
-            opacity: config.opacity.unwrap_or(look.opacity),
-            black_transparent: look.black_transparent,
             spread: config.glow_spread.unwrap_or(look.glow_spread),
-            brightness: config.brightness.unwrap_or(look.brightness),
-            saturation: look.saturation,
-            smoothing_ms: look.smoothing_ms,
-            animation_frame: animation_frame(capture_fps),
-            fade_on_hover: config.effective_fade(look),
-            fade_ms: look.fade_ms,
+            look: GlowLook {
+                opacity: config.opacity.unwrap_or(look.opacity),
+                brightness: config.brightness.unwrap_or(look.brightness),
+                fade_on_hover: config.effective_fade(look),
+                ..GlowLook::of(look, capture_fps)
+            },
         }
     }
 
     /// Whether clicks go through the window: always for a transparent one, and for a black
     /// one that fades away under the cursor (it is not there to be clicked then).
     pub fn passthrough(&self) -> bool {
-        self.mode == GlowMode::Overlay || self.fade_on_hover
+        self.mode == GlowMode::Overlay || self.look.fade_on_hover
     }
-}
-
-/// Largest time step of the fade at once: after a pause the first frame would otherwise
-/// finish the whole fade.
-pub const FADE_MAX_STEP_SECS: f64 = 0.05;
-
-/// Moves the fade level (1 = glow fully shown, 0 = gone) towards `target` in a time of
-/// `fade_ms` for the whole way, whatever the frame rate.
-pub fn fade_step(current: f32, target: f32, dt: f32, fade_ms: f32) -> f32 {
-    if fade_ms <= 0.0 {
-        return target;
-    }
-    let step = dt / (fade_ms / 1000.0);
-    if current < target {
-        (current + step).min(target)
-    } else {
-        (current - step).max(target)
-    }
-}
-
-/// Whether the fade still moves toward `target`.
-#[expect(
-    clippy::float_cmp,
-    reason = "fade_step clamps onto the target, so it lands on it exactly"
-)]
-pub fn still_fading(level: f32, target: f32) -> bool {
-    level != target
 }
 
 /// The black backing before the first colors arrive, faded like the glow.
@@ -111,20 +64,11 @@ fn black_fill(fade: f32) -> Color32 {
     Color32::from_black_alpha((fade.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
-/// Smoothstep of the fade level, so the fade eases in and out.
-pub fn eased(level: f32) -> f32 {
-    let t = level.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 #[derive(Default)]
 struct GlowState {
     overlay: OverlayState,
-    smoother: Smoother,
-    /// Fade level; `None` until the first pass, which starts at its target without a fade.
-    fade: Option<f32>,
-    /// Time of the last fade step; only kept while a fade is running.
-    fade_time: Option<f64>,
+    colors: GlowColors,
+    fade: Fade,
 }
 
 pub struct GlowWindow {
@@ -145,9 +89,9 @@ impl GlowWindow {
         if *self.spec == spec {
             return false;
         }
-        if self.spec.fade_on_hover != spec.fade_on_hover {
+        if self.spec.look.fade_on_hover != spec.look.fade_on_hover {
             // Switching the option is not animated.
-            self.state.lock().fade = None;
+            self.state.lock().fade = Fade::default();
         }
         self.spec = Arc::new(spec);
         true
@@ -192,37 +136,14 @@ fn render(
     );
 
     let now = ctx.input(|i| i.time);
-    let hovered = spec.fade_on_hover && hover.is_hovered(spec.key.0);
-    let fade_target = if hovered { 0.0 } else { 1.0 };
-    let dt = state
-        .fade_time
-        .map_or(0.0, |last| (now - last).clamp(0.0, FADE_MAX_STEP_SECS)) as f32;
-    let level = fade_step(
-        state.fade.unwrap_or(fade_target),
-        fade_target,
-        dt,
-        spec.fade_ms,
-    );
-    state.fade = Some(level);
-    let fading = still_fading(level, fade_target);
-    state.fade_time = fading.then_some(now);
-    let fade = eased(level);
-
-    let animating = match bus.latest(ZoneKey::Output(spec.key)) {
-        Some(colors) => {
-            let target: Vec<Rgb> = colors
-                .iter()
-                .map(|&c| adjust(c, spec.brightness, spec.saturation))
-                .collect();
-            state
-                .smoother
-                .step(&target, ctx.input(|i| i.time), spec.smoothing_ms)
-        }
-        None => false,
-    };
+    let hovered = spec.look.fade_on_hover && hover.is_hovered(spec.key.0);
+    let FadeStep { fade, fading } = state.fade.step(now, hovered, spec.look.fade_ms);
+    let animating = bus
+        .latest(ZoneKey::Output(spec.key))
+        .is_some_and(|colors| state.colors.step(&colors, &spec.look, now));
 
     let rect = ui.max_rect();
-    let colors = state.smoother.colors();
+    let colors = state.colors.colors();
     if colors.is_empty() {
         // The mesh covers a black backing completely, so this is only for before the
         // first colors.
@@ -237,22 +158,12 @@ fn render(
             spread: Some(spec.spread),
             hole: None,
         };
-        let look = MeshLook {
-            backing: spec.mode,
-            opacity: spec.opacity,
-            black_transparent: spec.black_transparent,
-            fade,
-        };
+        let look = spec.look.mesh(spec.mode, fade);
         ui.painter()
             .add(Shape::mesh(glow_mesh(&shape, colors, &look)));
     }
 
-    if fading {
-        // Every frame of the monitor, however the capture is paced.
-        ctx.request_repaint();
-    } else if animating {
-        ctx.request_repaint_after(spec.animation_frame);
-    }
+    Repaint::after_frame(fading, animating, spec.look.animation_frame).request(&ctx);
 }
 
 #[cfg(test)]
@@ -380,40 +291,12 @@ mod tests {
             anchor,
             segments: SegmentLayout::FULL,
             mode,
-            opacity: 1.0,
-            black_transparent: true,
             spread: 0.1,
-            brightness: 1.0,
-            saturation: 1.0,
-            smoothing_ms: 0.0,
-            animation_frame: Duration::from_millis(16),
-            fade_on_hover: false,
-            fade_ms: 150.0,
+            look: GlowLook {
+                fade_on_hover: false,
+                ..GlowLook::of(&LookConfig::default(), 30)
+            },
         }
-    }
-
-    #[test]
-    fn fade_runs_for_fade_ms_whatever_the_frame_rate() {
-        let run = |fps: f32| {
-            let frames = (0.15 * fps).round() as u32;
-            let mut level = 1.0;
-            for _ in 0..frames {
-                level = fade_step(level, 0.0, 1.0 / fps, 150.0);
-            }
-            level
-        };
-        assert!(run(30.0).abs() < 1e-4);
-        assert!(run(144.0).abs() < 1e-4);
-        assert!((fade_step(1.0, 0.0, 0.075, 150.0) - 0.5).abs() < 1e-5);
-    }
-
-    #[test]
-    fn fade_step_stays_in_range_and_zero_time_is_instant() {
-        assert_eq!(fade_step(0.9, 1.0, 5.0, 150.0), 1.0);
-        assert_eq!(fade_step(0.1, 0.0, 5.0, 150.0), 0.0);
-        assert_eq!(fade_step(1.0, 0.0, 0.0, 150.0), 1.0);
-        assert_eq!(fade_step(1.0, 0.0, 0.001, 0.0), 0.0);
-        assert_eq!(fade_step(0.0, 1.0, 0.001, 0.0), 1.0);
     }
 
     #[test]
@@ -424,20 +307,12 @@ mod tests {
     }
 
     #[test]
-    fn easing_keeps_the_ends() {
-        assert_eq!(eased(0.0), 0.0);
-        assert_eq!(eased(1.0), 1.0);
-        assert!((eased(0.5) - 0.5).abs() < 1e-6);
-        assert_eq!(eased(2.0), 1.0);
-    }
-
-    #[test]
     fn only_a_black_backing_that_stays_takes_clicks() {
         let mut s = spec(Edge::Left, GlowMode::Overlay);
         assert!(s.passthrough());
         s.mode = GlowMode::Dedicated;
         assert!(!s.passthrough());
-        s.fade_on_hover = true;
+        s.look.fade_on_hover = true;
         assert!(s.passthrough());
         s.mode = GlowMode::Overlay;
         assert!(s.passthrough());
@@ -446,14 +321,21 @@ mod tests {
     #[test]
     fn switching_fade_on_hover_restarts_the_fade_level() {
         let mut window = GlowWindow::new(spec(Edge::Left, GlowMode::Overlay));
-        window.state.lock().fade = Some(0.3);
+        let midway = {
+            let mut fade = Fade::default();
+            fade.step(0.0, false, 150.0);
+            fade.step(0.0, true, 150.0);
+            fade.step(0.05, true, 150.0);
+            fade
+        };
+        window.state.lock().fade = midway;
         let mut other = spec(Edge::Left, GlowMode::Overlay);
-        other.fade_ms = 300.0;
+        other.look.fade_ms = 300.0;
         assert!(window.set_spec(other.clone()));
-        assert_eq!(window.state.lock().fade, Some(0.3));
-        other.fade_on_hover = true;
+        assert_eq!(window.state.lock().fade, midway);
+        other.look.fade_on_hover = true;
         assert!(window.set_spec(other));
-        assert_eq!(window.state.lock().fade, None);
+        assert_eq!(window.state.lock().fade, Fade::default());
     }
 
     #[test]
@@ -461,15 +343,7 @@ mod tests {
         let mut window = GlowWindow::new(spec(Edge::Left, GlowMode::Overlay));
         let mut other = spec(Edge::Left, GlowMode::Overlay);
         assert!(!window.set_spec(other.clone()));
-        other.black_transparent = false;
+        other.look.black_transparent = false;
         assert!(window.set_spec(other));
-    }
-
-    #[test]
-    fn animation_follows_the_capture_rate_up_to_60() {
-        assert_eq!(animation_frame(10), Duration::from_millis(50));
-        assert_eq!(animation_frame(30), Duration::from_secs(1) / 60);
-        assert_eq!(animation_frame(144), Duration::from_secs(1) / 60);
-        assert_eq!(animation_frame(0), Duration::from_secs(1));
     }
 }

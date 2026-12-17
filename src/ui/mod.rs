@@ -1,6 +1,7 @@
 pub mod bars_glow;
 pub mod fonts;
 pub mod geometry;
+pub mod glow;
 pub mod glow_mesh;
 pub mod glow_window;
 pub mod hover;
