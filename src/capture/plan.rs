@@ -113,15 +113,21 @@ pub fn add_bars_zones(
             capture.sample_stride,
             &capture.black_bars,
         );
-        let source = plan.source;
-        plan.zones.extend(Edge::ALL.map(|edge| ZonePlan {
-            key: ZoneKey::Bars(source, edge),
-            edge,
-            depth_px: capture.zone_depth_px,
-            spans: even_spans(capture.segments),
-            project_spans: false,
-        }));
+        plan.zones.extend(bars_zones(plan.source, capture));
     }
+}
+
+/// The zones of the glow on the bars of `source`: the four edges of the picture, each
+/// `capture.zone_depth_px` deep with `capture.segments` even segments. The zone preview places
+/// them with `zone_geometry`, as the capture does, so it shows what is sampled.
+pub fn bars_zones(source: SourceId, capture: &CaptureConfig) -> [ZonePlan; 4] {
+    Edge::ALL.map(|edge| ZonePlan {
+        key: ZoneKey::Bars(source, edge),
+        edge,
+        depth_px: capture.zone_depth_px,
+        spans: even_spans(capture.segments),
+        project_spans: false,
+    })
 }
 
 fn even_spans(count: u32) -> Vec<(f32, f32)> {
