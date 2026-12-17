@@ -50,6 +50,17 @@ impl FrameRect {
         ((self.left, self.right), (self.top, self.bottom))
     }
 
+    /// The bars around this rectangle in a `width`×`height` frame; inverse of `content_rect`,
+    /// so the insets as `content_rect` clamps them.
+    pub const fn insets_in(self, width: u32, height: u32) -> Insets {
+        Insets {
+            top: self.top,
+            bottom: height - self.bottom,
+            left: self.left,
+            right: width - self.right,
+        }
+    }
+
     /// The same rectangle in signed pixels, still from the top left of the frame.
     pub fn to_px(self) -> PxRect {
         PxRect {
@@ -172,6 +183,7 @@ mod tests {
             right: 20,
         };
         assert_eq!(content_rect(1920, 1080, bars), frame(10, 130, 1900, 950));
+        assert_eq!(content_rect(1920, 1080, bars).insets_in(1920, 1080), bars);
     }
 
     #[test]
@@ -184,6 +196,11 @@ mod tests {
         };
         // Each bar is cut to two fifths, which leaves a fifth in the middle.
         assert_eq!(content_rect(1000, 500, huge), frame(400, 200, 600, 300));
+        // And the insets come back as clamped.
+        assert_eq!(
+            content_rect(1000, 500, huge).insets_in(1000, 500),
+            Insets::symmetric(200, 400)
+        );
         for size in 1..=8 {
             let c = content_rect(size, size, huge);
             assert!(c.right > c.left && c.bottom > c.top, "size {size}");
