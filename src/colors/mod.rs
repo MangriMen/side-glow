@@ -6,7 +6,6 @@ pub mod smoothing;
 
 use crate::config::{Edge, OutputKey};
 use crate::display::MonitorInfo;
-use eframe::egui::ViewportId;
 
 /// Linear-light RGB in `0.0..=1.0`.
 pub type Rgb = [f32; 3];
@@ -43,12 +42,4 @@ pub enum ZoneKey {
     Output(OutputKey),
     /// An edge of the picture of a source monitor, for the glow on its bars.
     Bars(SourceId, Edge),
-}
-
-pub fn glow_viewport_id(key: OutputKey) -> ViewportId {
-    ViewportId::from_hash_of(("sideglow-glow", key.0))
-}
-
-pub fn bars_viewport_id(source: SourceId) -> ViewportId {
-    ViewportId::from_hash_of(("sideglow-bars", source.raw()))
 }

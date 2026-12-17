@@ -20,49 +20,31 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::HSTRING;
 
-/// The kinds of overlay window, which are excluded from screen capture independently.
+/// Whether an overlay is kept out of screen capture. It is part of the window's spec, so a
+/// change of the setting changes the spec and wakes the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OverlayKind {
-    Glow,
-    ZonePreview,
-    /// The glow on the bars of a source monitor: it lies over what is captured.
-    BarsGlow,
+pub enum CaptureExclusion {
+    /// As the setting says (on by default: otherwise a glow shown on a captured monitor
+    /// would feed back into the colors that are sampled).
+    Setting(bool),
+    /// Always excluded, and the window is not shown before it is; its window is looked for
+    /// until it is found. For the glow on the bars: it lies on the captured monitor itself,
+    /// and Auto would see it in the bars (and so lose them, and the glow with them, and find
+    /// them again...).
+    Required,
 }
 
-/// Whether each kind of overlay is excluded from screen capture. On by default: otherwise a
-/// glow shown on a captured monitor would feed back into the colors that are sampled.
-static HIDE_GLOW: AtomicBool = AtomicBool::new(true);
-static HIDE_PREVIEW: AtomicBool = AtomicBool::new(true);
-
-impl OverlayKind {
-    fn hide_flag(self) -> Option<&'static AtomicBool> {
+impl CaptureExclusion {
+    fn hidden(self) -> bool {
         match self {
-            Self::Glow => Some(&HIDE_GLOW),
-            Self::ZonePreview => Some(&HIDE_PREVIEW),
-            // Always hidden: the glow on the bars lies on the captured monitor itself, and
-            // Auto would see it in the bars (and so lose them, and the glow with them, and
-            // find them again...).
-            Self::BarsGlow => None,
+            Self::Setting(hide) => hide,
+            Self::Required => true,
         }
     }
 
-    fn hidden_from_capture(self) -> bool {
-        self.hide_flag()
-            .is_none_or(|flag| flag.load(Ordering::Relaxed))
+    fn required(self) -> bool {
+        self == Self::Required
     }
-
-    /// Such a window is not shown before it is excluded from the capture, and its window is
-    /// looked for until it is found.
-    fn needs_exclusion(self) -> bool {
-        self == Self::BarsGlow
-    }
-}
-
-/// Returns whether the setting changed, in which case the overlays need a pass to apply it.
-/// The glow on the bars is always hidden, whatever `hide` says.
-pub fn set_hide_from_capture(kind: OverlayKind, hide: bool) -> bool {
-    kind.hide_flag()
-        .is_some_and(|flag| flag.swap(hide, Ordering::Relaxed) != hide)
 }
 
 /// Tells DWM not to draw an accent border, matching `DWMWA_COLOR_NONE` in the Win32 headers
@@ -109,7 +91,7 @@ pub struct OverlayState {
     /// The window handle once found, and the capture exclusion last applied to it.
     hwnd: Option<isize>,
     hidden: Option<bool>,
-    /// The capture exclusion was applied and checked (see `OverlayKind::needs_exclusion`).
+    /// The capture exclusion was applied and checked (see `CaptureExclusion::Required`).
     excluded: bool,
     no_activate: Option<bool>,
     passthrough: Option<bool>,
@@ -219,7 +201,7 @@ impl OverlayState {
         ctx: &egui::Context,
         title: &str,
         rect: PxRect,
-        kind: OverlayKind,
+        exclusion: CaptureExclusion,
         no_activate: bool,
         passthrough: bool,
     ) {
@@ -239,7 +221,7 @@ impl OverlayState {
                 .hidden_since
                 .get_or_insert_with(std::time::Instant::now);
             let ready = self.rendered.load(Ordering::Acquire) || since.elapsed() >= SHOW_FALLBACK;
-            if ready && (self.excluded || !kind.needs_exclusion()) {
+            if ready && (self.excluded || !exclusion.required()) {
                 self.shown = true;
                 ctx.send_viewport_cmd(ViewportCommand::Visible(true));
             } else {
@@ -252,7 +234,7 @@ impl OverlayState {
             }
             ctx.request_repaint();
         }
-        if !self.tuned && (kind.needs_exclusion() || self.tune_attempts < MAX_TUNE_ATTEMPTS) {
+        if !self.tuned && (exclusion.required() || self.tune_attempts < MAX_TUNE_ATTEMPTS) {
             // The window may not exist yet on the first pass, so a miss is retried a few
             // times (once per viewport pass) before giving up; unless it must be excluded
             // from the capture, then it stays hidden and the search goes on.
@@ -262,12 +244,12 @@ impl OverlayState {
             self.tuned = self.hwnd.is_some();
         }
         if let Some(hwnd) = self.hwnd {
-            let hide = kind.hidden_from_capture();
+            let hide = exclusion.hidden();
             if self.hidden != Some(hide) {
                 let applied =
                     apply_capture_exclusion(HWND(hwnd as *mut std::ffi::c_void), title, hide);
                 // Others are not asked again; the one that needs it is, every pass.
-                if applied || !kind.needs_exclusion() {
+                if applied || !exclusion.required() {
                     self.hidden = Some(hide);
                 }
             }

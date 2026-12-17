@@ -2,10 +2,10 @@
 //! colors and their smoothing.
 
 use super::repaint::animation_frame;
+use crate::colors::Rgb;
+use crate::colors::color::adjust;
+use crate::colors::smoothing::Smoother;
 use crate::config::{GlowMode, LookConfig};
-use crate::glow::Rgb;
-use crate::glow::color::adjust;
-use crate::glow::smoothing::Smoother;
 use crate::ui::glow_mesh::MeshLook;
 use std::time::Duration;
 

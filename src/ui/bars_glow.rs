@@ -1,6 +1,6 @@
 //! The glow on the black bars of a source monitor: one borderless window over the whole
 //! monitor that continues the picture into its bars. It is never captured (see
-//! `OverlayKind::BarsGlow`), so detecting the bars does not see it.
+//! `CaptureExclusion::Required`), so detecting the bars does not see it.
 
 use super::geometry::{cutout_in_window, rect_in_window};
 use super::glow::fade::{Fade, FadeStep};
@@ -8,13 +8,13 @@ use super::glow::look::{GlowColors, GlowLook};
 use super::glow::repaint::Repaint;
 use super::glow_mesh::{MeshShape, glow_mesh};
 use super::hover::{HoverReader, Target};
-use super::overlay::{OverlayKind, OverlayState, overlay_builder};
+use super::overlay::{CaptureExclusion, OverlayState, overlay_builder};
+use crate::colors::bus::ColorBus;
+use crate::colors::{SourceId, ZoneKey};
 use crate::config::{BlackBarsConfig, Config, Cutout, Edge, GlowMode};
 use crate::display::layout::{BarRect, bar_rects};
 use crate::display::{MonitorInfo, PxRect};
-use crate::glow::bus::ColorBus;
-use crate::glow::{SourceId, ZoneKey, bars_viewport_id};
-use eframe::egui::{self, Shape};
+use eframe::egui::{self, Shape, ViewportId};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -297,7 +297,8 @@ impl BarsGlowWindow {
         let bus = bus.clone();
         let hover = hover.clone();
         let builder = overlay_builder(&spec.title, spec.rect, spec.scale, true);
-        ctx.show_viewport_immediate(bars_viewport_id(spec.source), builder, move |ui, _| {
+        let id = ViewportId::from_hash_of(("sideglow-bars", spec.source.raw()));
+        ctx.show_viewport_immediate(id, builder, move |ui, _| {
             render(ui, &spec, &mut state.lock(), &bus, &hover, visible);
         });
     }
@@ -318,7 +319,7 @@ fn render(
         &ctx,
         &spec.title,
         spec.rect,
-        OverlayKind::BarsGlow,
+        CaptureExclusion::Required,
         true,
         true,
     );
@@ -381,10 +382,10 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::colors::bus::SourceBars;
     use crate::display::MonitorInfo;
     use crate::display::layout::Insets;
     use crate::display::test_support::Change;
-    use crate::glow::bus::SourceBars;
     use eframe::egui::Rect;
     use std::collections::HashSet;
 
@@ -459,7 +460,7 @@ mod tests {
     fn nothing_to_draw_until_the_edges_have_colors() {
         let monitor = monitor_at(-2560);
         let spec = spec_for(&monitor, manual(10.0, 0.0));
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         // The bars are known (manual), their colors are not.
         assert_eq!(spec.bars_now(&bus).len(), 2);
         assert!(!spec.has_bars(&bus));
@@ -475,7 +476,7 @@ mod tests {
     fn no_bars_when_they_are_off() {
         let monitor = monitor_at(0);
         let spec = spec_for(&monitor, BlackBarsConfig::default());
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         // A report from the capture is ignored with the bars off.
         bus.publish_bars(
             spec.source,
@@ -491,7 +492,7 @@ mod tests {
     fn the_cursor_targets_are_the_bars_in_desktop_pixels() {
         let monitor = monitor_at(-2560);
         let spec = spec_for(&monitor, manual(10.0, 0.0));
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         let targets = spec.hover_targets(&bus);
         assert_eq!(targets.len(), 2);
         let (_, top) = targets[0];
@@ -558,7 +559,7 @@ mod tests {
     #[test]
     fn a_cutout_does_not_change_whether_there_are_bars() {
         let monitor = monitor_at(0);
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         let mut config = Config::default();
         config.capture.black_bars = manual(10.0, 0.0);
         let plain = BarsGlowSpec::new(&monitor, &config);
@@ -730,7 +731,7 @@ mod tests {
     fn readers_are_sources_with_a_bar_or_a_shown_window() {
         let monitors = [monitor_at(-2560), monitor_at(0), monitor_at(2560)];
         let ids: Vec<_> = monitors.iter().map(SourceId::of).collect();
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         let mut glows = BarsGlows::default();
         let t0 = Instant::now();
 
@@ -753,7 +754,7 @@ mod tests {
     #[test]
     fn a_source_with_colors_is_shown() {
         let monitors = [monitor_at(-2560), monitor_at(0), monitor_at(2560)];
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         top_colors(&bus, &monitors[1]);
         let plan = BarsGlows::default().plan_at(&bus, &manual_config(), &monitors, Instant::now());
         assert_eq!(shown(&plan), [false, true, false]);
@@ -763,7 +764,7 @@ mod tests {
     #[test]
     fn colors_that_came_before_the_readers_ask_for_a_new_look() {
         let monitor = monitor_at(0);
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         let plan = BarsGlows::default().plan_at(
             &bus,
             &manual_config(),
@@ -783,7 +784,7 @@ mod tests {
         let monitor = monitor_at(0);
         let sources = std::slice::from_ref(&monitor);
         let config = manual_config();
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         let mut glows = BarsGlows::default();
         let t0 = Instant::now();
         let secs = |s| t0 + Duration::from_secs(s);
@@ -813,7 +814,7 @@ mod tests {
         let (a, b) = (monitor_at(0), monitor_at(2560));
         let sources = [a.clone(), b.clone()];
         let config = manual_config();
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         let mut glows = BarsGlows::default();
         let t0 = Instant::now();
         let secs = |s| t0 + Duration::from_secs(s);
@@ -845,7 +846,7 @@ mod tests {
         let monitor = monitor_at(0);
         let sources = std::slice::from_ref(&monitor);
         let config = manual_config();
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         let mut glows = BarsGlows::default();
         let t0 = Instant::now();
         let secs = |s| t0 + Duration::from_secs(s);

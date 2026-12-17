@@ -3,13 +3,13 @@
 //! bars (and where that glow lies), the black bars in use and their sizes in pixels.
 
 use super::geometry::{cutout_in_window, rect_in_window};
-use super::overlay::{OverlayKind, OverlayState, overlay_builder};
+use super::overlay::{CaptureExclusion, OverlayState, overlay_builder};
+use crate::colors::SourceId;
 use crate::config::{BlackBarsMode, CaptureConfig, Config, Cutout, Edge};
 use crate::display::PxRect;
 use crate::display::layout::{
     Insets, PreviewGroup, bar_rects, capture_zone_in, content_rect, zone_rect,
 };
-use crate::glow::SourceId;
 use crate::i18n::{self, Key, Lang, tr, tr_args};
 use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, ViewportId, pos2, vec2,
@@ -106,6 +106,7 @@ pub struct PreviewSpec {
     pub sampling: Option<Sampling>,
     /// The texts are drawn in this language; a change redraws the layer.
     pub language: Lang,
+    pub hide_from_capture: bool,
 }
 
 impl PreviewSpec {
@@ -149,6 +150,7 @@ impl PreviewSpec {
                 .collect(),
             sampling,
             language: i18n::current(),
+            hide_from_capture: config.hide_preview_from_capture,
         }
     }
 
@@ -193,7 +195,7 @@ impl ZonePreview {
                 ui.ctx(),
                 &spec.title,
                 spec.rect,
-                OverlayKind::ZonePreview,
+                CaptureExclusion::Setting(spec.hide_from_capture),
                 false,
                 true,
             );
@@ -657,6 +659,7 @@ mod tests {
             zones: Vec::new(),
             sampling: None,
             language: Lang::En,
+            hide_from_capture: true,
         };
         assert!(legend_rows(&spec, false).is_empty());
         spec.sampling = Some(bars_sampling(
@@ -811,17 +814,37 @@ mod tests {
     #[test]
     fn a_group_without_the_bars_glow_ignores_its_settings() {
         let base = preview(|_| {}, Insets::default(), false);
-        let hidden = preview(
-            |c| c.hide_preview_from_capture = false,
-            Insets::default(),
-            false,
-        );
         let cutout = preview(
             |c| c.bars_glow.cutout_enabled = true,
             Insets::default(),
             false,
         );
-        assert_eq!(hidden, base);
         assert_eq!(cutout, base);
+        // Without the marks in the bars, only the capture exclusion of the window follows it.
+        let shown = preview(
+            |c| c.hide_preview_from_capture = false,
+            Insets::default(),
+            false,
+        );
+        assert_eq!(
+            PreviewSpec {
+                hide_from_capture: true,
+                ..shown
+            },
+            base
+        );
+    }
+
+    #[test]
+    fn hiding_the_preview_from_the_capture_changes_every_preview() {
+        for bars_glow in [false, true] {
+            let shown = preview(
+                |c| c.hide_preview_from_capture = false,
+                Insets::default(),
+                bars_glow,
+            );
+            assert!(!shown.hide_from_capture, "bars_glow {bars_glow}");
+            assert!(preview(|_| {}, Insets::default(), bars_glow).hide_from_capture);
+        }
     }
 }

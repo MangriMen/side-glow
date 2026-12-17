@@ -1,10 +1,10 @@
 //! What to capture: the zones of each source monitor, planned from the resolved outputs.
 //! Pure: no capture API.
 
+use crate::colors::{SourceId, ZoneKey};
 use crate::config::{BlackBarsConfig, CaptureConfig, Edge, SegmentMapping};
 use crate::display::MonitorInfo;
 use crate::display::layout::{FrameRect, ResolvedOutput, capture_zone_in, project_onto_content};
-use crate::glow::{SourceId, ZoneKey};
 
 /// Everything a capture session needs to know about one source monitor.
 #[derive(Clone, Debug, PartialEq)]

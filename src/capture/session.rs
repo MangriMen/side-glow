@@ -2,8 +2,8 @@
 
 use super::handler::{CaptureFlags, ZoneCapture};
 use super::plan::SourcePlan;
+use crate::colors::bus::ColorBus;
 use crate::display::MonitorInfo;
-use crate::glow::bus::ColorBus;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};

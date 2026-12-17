@@ -5,13 +5,13 @@ use super::glow::look::{GlowColors, GlowLook};
 use super::glow::repaint::Repaint;
 use super::glow_mesh::{MeshShape, glow_mesh};
 use super::hover::HoverReader;
-use super::overlay::{OverlayKind, OverlayState, overlay_builder};
-use crate::config::{Edge, GlowMode, LookConfig, OutputKey};
+use super::overlay::{CaptureExclusion, OverlayState, overlay_builder};
+use crate::colors::ZoneKey;
+use crate::colors::bus::ColorBus;
+use crate::config::{Config, Edge, GlowMode, OutputKey};
 use crate::display::PxRect;
 use crate::display::layout::{ResolvedOutput, SegmentLayout};
-use crate::glow::bus::ColorBus;
-use crate::glow::{ZoneKey, glow_viewport_id};
-use eframe::egui::{self, Color32, Shape};
+use eframe::egui::{self, Color32, Shape, ViewportId};
 use parking_lot::Mutex;
 use std::sync::Arc;
 
@@ -29,11 +29,12 @@ pub struct GlowSpec {
     pub spread: f32,
     /// With `fade_on_hover`, the glow fades while the cursor is on this window's monitor.
     pub look: GlowLook,
+    pub hide_from_capture: bool,
 }
 
 impl GlowSpec {
-    pub fn new(output: &ResolvedOutput, look: &LookConfig, capture_fps: u32) -> Self {
-        let config = &output.config;
+    pub fn new(output: &ResolvedOutput, app: &Config) -> Self {
+        let (look, config) = (&app.look, &output.config);
         Self {
             key: output.key,
             title: format!("SideGlow glow {:016x}", output.key.0),
@@ -47,8 +48,9 @@ impl GlowSpec {
                 opacity: config.opacity.unwrap_or(look.opacity),
                 brightness: config.brightness.unwrap_or(look.brightness),
                 fade_on_hover: config.effective_fade(look),
-                ..GlowLook::of(look, capture_fps)
+                ..GlowLook::of(look, app.capture.target_fps)
             },
+            hide_from_capture: app.hide_from_capture,
         }
     }
 
@@ -56,6 +58,10 @@ impl GlowSpec {
     /// one that fades away under the cursor (it is not there to be clicked then).
     pub fn passthrough(&self) -> bool {
         self.mode == GlowMode::Overlay || self.look.fade_on_hover
+    }
+
+    fn viewport_id(&self) -> ViewportId {
+        ViewportId::from_hash_of(("sideglow-glow", self.key.0))
     }
 }
 
@@ -111,9 +117,13 @@ impl GlowWindow {
         let bus = bus.clone();
         let hover = hover.clone();
         let builder = overlay_builder(&spec.title, spec.rect, spec.scale, spec.passthrough());
-        ctx.show_viewport_immediate(glow_viewport_id(spec.key), builder, move |ui, _| {
+        ctx.show_viewport_immediate(spec.viewport_id(), builder, move |ui, _| {
             render(ui, &spec, &mut state.lock(), &bus, &hover);
         });
+    }
+
+    pub fn request_repaint(&self, ctx: &egui::Context) {
+        ctx.request_repaint_of(self.spec.viewport_id());
     }
 }
 
@@ -130,7 +140,7 @@ fn render(
         &ctx,
         &spec.title,
         spec.rect,
-        OverlayKind::Glow,
+        CaptureExclusion::Setting(spec.hide_from_capture),
         spec.mode == GlowMode::Dedicated,
         spec.passthrough(),
     );
@@ -169,15 +179,16 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{BlackBarsMode, Config, OutputKey, SegmentMapping};
+    use crate::config::{BlackBarsMode, LookConfig, OutputKey, SegmentMapping};
     use crate::display::layout::{SegmentLayout, resolve};
     use crate::display::test_support::{Change, center_and_right, center_to_right};
 
     fn spec_with(change: impl FnOnce(&mut Config), fps: u32) -> GlowSpec {
         let mut config = center_to_right();
+        config.capture.target_fps = fps;
         change(&mut config);
         let output = resolve(&config, &center_and_right()).remove(0);
-        GlowSpec::new(&output, &config.look, fps)
+        GlowSpec::new(&output, &config)
     }
 
     #[test]
@@ -213,6 +224,10 @@ mod tests {
             ("output.mapping", |c| {
                 c.outputs[0].mapping = SegmentMapping::Aligned;
             }),
+            // Applied in the window's own pass, which the changed spec wakes.
+            ("hide_from_capture", |c| {
+                c.hide_from_capture = !c.hide_from_capture;
+            }),
         ];
         let base = spec_with(|_| {}, 10);
         for (name, change) in changes {
@@ -241,9 +256,6 @@ mod tests {
             }),
             ("bars_glow.cutout_enabled", |c| {
                 c.bars_glow.cutout_enabled = !c.bars_glow.cutout_enabled;
-            }),
-            ("hide_from_capture", |c| {
-                c.hide_from_capture = !c.hide_from_capture;
             }),
             ("hide_preview_from_capture", |c| {
                 c.hide_preview_from_capture = !c.hide_preview_from_capture;
@@ -296,6 +308,7 @@ mod tests {
                 fade_on_hover: false,
                 ..GlowLook::of(&LookConfig::default(), 30)
             },
+            hide_from_capture: true,
         }
     }
 

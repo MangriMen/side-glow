@@ -1,5 +1,4 @@
 use super::Rgb;
-use eframe::egui::{Color32, Rgba};
 use std::sync::LazyLock;
 
 /// sRGB-encoded byte → linear light.
@@ -32,12 +31,6 @@ pub const BLACK_HI: f32 = 0.035;
 pub fn light_alpha(rgb: Rgb, lo: f32, hi: f32) -> f32 {
     let t = ((rgb[0].max(rgb[1]).max(rgb[2]) - lo) / (hi - lo)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
-}
-
-/// Premultiplied color with the given alpha, as egui expects.
-pub fn to_color32(rgb: Rgb, alpha: f32) -> Color32 {
-    let a = alpha.clamp(0.0, 1.0);
-    Rgba::from_rgba_premultiplied(rgb[0] * a, rgb[1] * a, rgb[2] * a, a).into()
 }
 
 #[cfg(test)]

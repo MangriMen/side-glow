@@ -1,7 +1,7 @@
 //! Averages 8-bit pixels into segment colors, in linear light. Pure: no GPU.
 
-use crate::glow::Rgb;
-use crate::glow::color::SRGB_TO_LINEAR;
+use crate::colors::Rgb;
+use crate::colors::color::SRGB_TO_LINEAR;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChannelOrder {
