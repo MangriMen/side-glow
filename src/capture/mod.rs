@@ -320,8 +320,7 @@ impl CaptureService {
         let next = self
             .sessions
             .values()
-            .flat_map(|s| [s.restart_at, s.is_ending().then_some(now + ENDING_RECHECK)])
-            .flatten()
+            .filter_map(|s| s.next_wake(now))
             .min()?;
         Some(
             next.saturating_duration_since(now)
@@ -371,9 +370,12 @@ impl Session {
         }
     }
 
-    /// The capture said it is ending by itself, and its thread hasn't ended yet.
-    fn is_ending(&self) -> bool {
-        self.control.is_some() && self.ended.load(Ordering::Acquire)
+    /// When `sync` must look at this session again: for a pending start, or to notice the
+    /// end of a capture that said it is ending by itself while its thread still runs.
+    fn next_wake(&self, now: Instant) -> Option<Instant> {
+        let ending = self.control.is_some() && self.ended.load(Ordering::Acquire);
+        let recheck = ending.then_some(now + ENDING_RECHECK);
+        self.restart_at.into_iter().chain(recheck).min()
     }
 
     /// The capture thread ended on its own: schedule a start, later after repeated failures.
