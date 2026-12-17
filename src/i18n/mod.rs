@@ -100,6 +100,13 @@ pub enum Lang {
 /// 0: not chosen yet, then the language of Windows is used.
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
+/// Parses the texts and picks the language of Windows. Called first thing, so the panic hook
+/// and an early error dialog never do that themselves, and read no config.
+pub fn init() {
+    set(Language::Auto);
+    tables();
+}
+
 /// Switches the interface language; takes effect for the next `tr` call.
 pub fn set(language: Language) {
     CURRENT.store(language.resolve() as u8, Ordering::Relaxed);
@@ -163,6 +170,13 @@ pub fn tr(key: Key) -> &'static str {
 /// `tr` with `{name}` replaced by the given values. A name that isn't given stays as it is.
 pub fn tr_args(key: Key, args: &[(&str, &dyn Display)]) -> String {
     let template = tr(key);
+    // A renamed placeholder or a forgotten argument would show up as a literal `{name}`.
+    debug_assert!(
+        args.iter()
+            .all(|(name, _)| template.contains(&format!("{{{name}}}"))),
+        "{} does not use all of its arguments",
+        key.name()
+    );
     let mut out = String::with_capacity(template.len() + 16);
     let mut rest = template;
     while let Some(start) = rest.find('{') {

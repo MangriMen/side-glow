@@ -19,6 +19,7 @@ notice_invalid_moved = "The config file was invalid ({message}). Defaults are us
 notice_invalid_stuck = "The config file is invalid ({message}) and could not be moved aside ({error}). Changes will not be saved."
 notice_save_failed = "Could not save settings: {error}"
 
-language = "Language"
+# Both names, so the row can be found while the interface is in the other language.
+language = "Language / Язык"
 language_auto = "Auto (Windows)"
 help_language = "The language of the interface. Auto follows the display language of Windows; a language SideGlow has no texts in is shown in English."

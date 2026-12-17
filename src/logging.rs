@@ -94,8 +94,6 @@ pub fn init() {
     install_panic_hook();
 }
 
-/// Release builds abort on panic and have no console, so without this a crash leaves
-/// nothing behind. The hook logs the panic with a backtrace and tells the user.
 /// "Log: <path>" for an error dialog; empty when the folder is unknown.
 pub fn log_hint() -> String {
     crate::config::store::app_dir()
@@ -108,6 +106,8 @@ pub fn log_hint() -> String {
         .unwrap_or_default()
 }
 
+/// Release builds abort on panic and have no console, so without this a crash leaves
+/// nothing behind. The hook logs the panic with a backtrace and tells the user.
 fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
         let thread = std::thread::current();

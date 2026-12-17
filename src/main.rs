@@ -31,11 +31,14 @@ fn main() {
             instance::Instance::AlreadyRunning => return,
         }
     };
+    i18n::init();
     logging::init();
     log::info!("SideGlow {} starting", env!("CARGO_PKG_VERSION"));
 
     if let Err(err) = run(instance) {
         log::error!("failed to start: {err}");
+        // The config may not have been read (or be broken), so the language of Windows.
+        i18n::set(i18n::Language::Auto);
         error_dialog::show(&i18n::tr_args(
             i18n::Key::ErrorStart,
             &[("error", &err), ("log_hint", &logging::log_hint())],
@@ -60,7 +63,7 @@ fn config_override() -> Option<std::path::PathBuf> {
 fn run(instance: instance::Primary) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("SideGlow Settings")
+            .with_title(i18n::tr(i18n::Key::WindowTitle))
             .with_inner_size([440.0, 700.0])
             .with_min_inner_size([360.0, 300.0])
             .with_icon(egui::IconData {
