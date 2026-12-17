@@ -14,7 +14,7 @@ use crate::config::{
     ZONE_DEPTH_RANGE,
 };
 use crate::display::MonitorInfo;
-use crate::display::layout::{Insets, ResolvedOutput, source_insets, source_monitors};
+use crate::display::layout::{Insets, ResolvedOutput, source_monitors};
 use crate::glow::SourceId;
 use crate::glow::bus::ColorBus;
 use crate::i18n::{Key, Language, tr, tr_args};
@@ -65,7 +65,8 @@ fn notice_text(notice: &Notice) -> String {
     }
 }
 
-pub fn show(ui: &mut egui::Ui, view: SettingsView) -> Option<SettingsAction> {
+#[expect(clippy::too_many_lines, reason = "split in stage 10c of the refactor")]
+pub fn show(ui: &mut egui::Ui, view: &mut SettingsView) -> Option<SettingsAction> {
     let mut action = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
         if let Some(notice) = view.notice {
@@ -316,6 +317,7 @@ fn only_source_with_bars(schemes: &[SourceScheme]) -> Option<&SourceScheme> {
     with_bars.next().filter(|_| with_bars.next().is_none())
 }
 
+#[expect(clippy::too_many_lines, reason = "split in stage 10c of the refactor")]
 fn black_bars_section(
     ui: &mut egui::Ui,
     config: &mut Config,
@@ -325,13 +327,13 @@ fn black_bars_section(
     let schemes: Vec<SourceScheme> = source_monitors(config, monitors)
         .into_iter()
         .map(|m| {
-            let size = (m.rect.width().max(0) as u32, m.rect.height().max(0) as u32);
-            let reported = bus.bars(SourceId::of(m)).map(|b| (b.insets, b.frame));
+            let id = SourceId::of(m);
+            let size = m.rect.size_u32();
             SourceScheme {
                 name: m.id.display_name().to_owned(),
                 size,
-                insets: source_insets(&config.capture.black_bars, size, reported),
-                reported: reported.is_some(),
+                insets: bus.source_insets(id, &config.capture.black_bars, size),
+                reported: bus.bars(id).is_some(),
             }
         })
         .collect();

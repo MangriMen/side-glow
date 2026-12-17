@@ -136,9 +136,9 @@ impl ConfigStore {
             SAVE_DELAY
         };
         let since = *self.dirty_since.get_or_insert_with(Instant::now);
-        let elapsed = since.elapsed();
-        if elapsed < delay {
-            return Some(delay - elapsed);
+        let left = delay.saturating_sub(since.elapsed());
+        if !left.is_zero() {
+            return Some(left);
         }
         self.flush(config);
         // A failed save leaves the config dirty, so the next try is scheduled.

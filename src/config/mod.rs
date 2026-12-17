@@ -85,6 +85,11 @@ impl Default for BarsGlowConfig {
 }
 
 impl BarsGlowConfig {
+    /// The cutout, normalized, while it is on.
+    pub fn active_cutout(&self) -> Option<Cutout> {
+        self.cutout_enabled.then(|| self.cutout.normalized())
+    }
+
     fn sanitize(&mut self) {
         self.opacity = clamp_to(self.opacity, &OPACITY_RANGE, 1.0);
         self.cutout = self.cutout.normalized();
@@ -261,6 +266,11 @@ pub enum Edge {
 
 impl Edge {
     pub const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Top, Self::Bottom];
+
+    /// Position in `ALL`.
+    pub const fn index(self) -> usize {
+        self as usize
+    }
 
     pub fn opposite(self) -> Self {
         match self {
@@ -446,10 +456,19 @@ mod pretty_f32 {
         value.to_string().parse().unwrap_or(f64::from(value))
     }
 
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "the signature serde's `serialize_with` calls"
+    )]
     pub fn serialize<S: Serializer>(value: &f32, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_f64(widen(*value))
     }
 
+    #[expect(
+        clippy::ref_option,
+        clippy::trivially_copy_pass_by_ref,
+        reason = "the signature serde's `serialize_with` calls"
+    )]
     pub fn serialize_option<S: Serializer>(
         value: &Option<f32>,
         serializer: S,
@@ -476,6 +495,13 @@ fn clamp_to(value: f32, range: &std::ops::RangeInclusive<f32>, fallback: f32) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edge_index_is_the_position_in_all() {
+        for (i, edge) in Edge::ALL.into_iter().enumerate() {
+            assert_eq!(edge.index(), i);
+        }
+    }
 
     #[test]
     fn sanitize_clamps_hand_edited_values() {

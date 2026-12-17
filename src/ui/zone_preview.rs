@@ -112,16 +112,13 @@ impl PreviewSpec {
     /// `insets`: what `source_insets` says for the monitor.
     pub fn new(group: &PreviewGroup, insets: Insets, config: &Config) -> Self {
         let src = group.source.rect;
-        let size = (src.width().max(0) as u32, src.height().max(0) as u32);
+        let size = src.size_u32();
         let sampling = group.bars_glow.then(|| {
             bars_sampling(
                 size,
                 insets,
                 &config.capture,
-                config
-                    .bars_glow
-                    .cutout_enabled
-                    .then(|| config.bars_glow.cutout.normalized()),
+                config.bars_glow.active_cutout(),
                 config.hide_preview_from_capture,
             )
         });
@@ -153,13 +150,6 @@ impl PreviewSpec {
             sampling,
             language: i18n::current(),
         }
-    }
-
-    fn size(&self) -> (u32, u32) {
-        (
-            self.rect.width().max(0) as u32,
-            self.rect.height().max(0) as u32,
-        )
     }
 
     fn viewport_id(&self) -> ViewportId {
@@ -216,10 +206,11 @@ impl ZonePreview {
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "split in stage 10a of the refactor")]
 fn paint(ui: &egui::Ui, spec: &PreviewSpec) {
     let painter = ui.painter();
     let monitor = ui.max_rect();
-    let size = spec.size();
+    let size = spec.rect.size_u32();
     // Pixels of the monitor as points in this window, whatever its scale is now.
     let to_pt = |rect: PxRect| rect_in_window(monitor, size, rect);
     let (width, height) = (size.0 as i32, size.1 as i32);
@@ -496,12 +487,12 @@ fn plate(painter: &egui::Painter, center: Pos2, text: &str, size: f32) {
 
 /// A plate with a colored mark before each line, its top left corner at `origin`.
 fn legend(painter: &egui::Painter, origin: Pos2, rows: &[(Color32, &str)]) {
-    if rows.is_empty() {
-        return;
-    }
     const MARK: f32 = 10.0;
     const GAP: f32 = 8.0;
     const PAD: f32 = 8.0;
+    if rows.is_empty() {
+        return;
+    }
     let galleys: Vec<_> = rows
         .iter()
         .map(|(_, text)| {
@@ -740,10 +731,10 @@ mod tests {
             ("capture.segments", |c| c.capture.segments = 16),
             ("capture.zone_depth_px", |c| c.capture.zone_depth_px = 200),
             ("hide_preview_from_capture", |c| {
-                c.hide_preview_from_capture = false
+                c.hide_preview_from_capture = false;
             }),
             ("bars_glow.cutout_enabled", |c| {
-                c.bars_glow.cutout_enabled = true
+                c.bars_glow.cutout_enabled = true;
             }),
         ];
         let base = preview(|_| {}, Insets::default(), true);
@@ -801,7 +792,7 @@ mod tests {
             ("bars_glow.opacity", |c| c.bars_glow.opacity = 0.5),
             ("capture.target_fps", |c| c.capture.target_fps = 60),
             ("hide_from_capture", |c| {
-                c.hide_from_capture = !c.hide_from_capture
+                c.hide_from_capture = !c.hide_from_capture;
             }),
         ];
         let insets = Insets::symmetric(100, 0);

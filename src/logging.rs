@@ -129,7 +129,7 @@ fn install_panic_hook() {
             let _ = std::thread::Builder::new()
                 .name("sideglow-crash-dialog".into())
                 .spawn(move || crate::error_dialog::show(&message))
-                .map(|dialog| dialog.join());
+                .map(std::thread::JoinHandle::join);
         }
     }));
 }

@@ -51,6 +51,19 @@ features = [
   "Win32_UI_WindowsAndMessaging",
 ]
 
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Pixel <-> point casts: coordinates stay far below 2^24, so f32 keeps them exact, and sizes are
+# clamped before they reach u32. Real edge cases (a 0x0 frame) are guarded by explicit checks.
+cast_precision_loss = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+# `Config` mirrors the config.toml format, where independent switches are plain booleans.
+struct_excessive_bools = "allow"
+# Its fix, `assert_eq!(v, [] as [T; 0])`, reads worse than `assert!(v.is_empty())` in tests.
+assert_is_empty = "allow"
+
 [profile.release]
 # A panic ends the process instead of silently killing one thread; ~20% smaller exe.
 panic = "abort"

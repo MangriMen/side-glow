@@ -151,9 +151,8 @@ impl eframe::App for Pattern {
                         Hsva::new(hue, 0.8, 0.8, 1.0).into()
                     }
                     Mode::BarsDemo => rainbow_color(cell.center(), rect),
-                    Mode::Fast => random_color(self.tick, row * cols + col),
                     Mode::Burst if frozen => static_color(col, cols),
-                    Mode::Burst => random_color(self.tick, row * cols + col),
+                    Mode::Fast | Mode::Burst => random_color(self.tick, row * cols + col),
                 };
                 ui.painter().rect_filled(cell, 0.0, color);
             }
@@ -405,7 +404,7 @@ fn draw_info(
     let when = match (stage.left, stage.next) {
         (Some(left), Some(next)) => format!("{left:.1} s left in this stage, then {next}"),
         (Some(left), None) => format!("{left:.1} s left"),
-        (None, Some(_)) | (None, None) => "no time limit".to_owned(),
+        (None, Some(_) | None) => "no time limit".to_owned(),
     };
     let runs = if mode == Mode::BarsDemo && pinned.is_some() {
         "stays on this stage: 1, 2, 3 pick a stage, C goes on cycling"

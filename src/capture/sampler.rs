@@ -78,7 +78,7 @@ fn ensure_staging<'a>(
             MiscFlags: 0,
         };
         let mut texture = None;
-        unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture)) }
+        unsafe { device.CreateTexture2D(&raw const desc, None, Some(&raw mut texture)) }
             .context("creating staging texture")?;
         *slot = Some(Staging {
             texture: texture.context("CreateTexture2D returned no texture")?,
@@ -106,7 +106,7 @@ impl ZoneSampler {
         let (width, height) = (x1 - x0, y1 - y0);
 
         let mut frame_desc = D3D11_TEXTURE2D_DESC::default();
-        unsafe { frame.GetDesc(&mut frame_desc) };
+        unsafe { frame.GetDesc(&raw mut frame_desc) };
         let order = ChannelOrder::from_format(frame_desc.Format)
             .with_context(|| format!("unsupported frame format {:?}", frame_desc.Format))?;
         let staging = ensure_staging(&mut self.staging, device, width, height, frame_desc.Format)?;
@@ -119,7 +119,9 @@ impl ZoneSampler {
             bottom: y1,
             back: 1,
         };
-        unsafe { context.CopySubresourceRegion(staging, 0, 0, 0, 0, frame, 0, Some(&region)) };
+        unsafe {
+            context.CopySubresourceRegion(staging, 0, 0, 0, 0, frame, 0, Some(&raw const region));
+        }
         self.copied = Some(CopiedZone {
             width,
             height,
@@ -147,7 +149,7 @@ impl ZoneSampler {
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         unsafe {
             context
-                .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .Map(staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))
                 .context("mapping staging texture")?;
         }
 
@@ -209,7 +211,7 @@ impl StripSampler {
     ) -> Result<()> {
         self.copied = None;
         let mut desc = D3D11_TEXTURE2D_DESC::default();
-        unsafe { frame.GetDesc(&mut desc) };
+        unsafe { frame.GetDesc(&raw mut desc) };
         ChannelOrder::from_format(desc.Format)
             .with_context(|| format!("unsupported frame format {:?}", desc.Format))?;
         let (width, height) = (desc.Width, desc.Height);
@@ -239,9 +241,10 @@ impl StripSampler {
                 bottom: y + 1,
                 back: 1,
             };
+            let (column, row) = (&raw const column, &raw const row);
             unsafe {
-                context.CopySubresourceRegion(columns, 0, i as u32, 0, 0, frame, 0, Some(&column));
-                context.CopySubresourceRegion(rows, 0, 0, i as u32, 0, frame, 0, Some(&row));
+                context.CopySubresourceRegion(columns, 0, i as u32, 0, 0, frame, 0, Some(column));
+                context.CopySubresourceRegion(rows, 0, 0, i as u32, 0, frame, 0, Some(row));
             }
         }
         self.copied = Some((width, height));
@@ -260,7 +263,7 @@ impl StripSampler {
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         unsafe {
             context
-                .Map(columns, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .Map(columns, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))
                 .context("mapping the staging texture of the columns")?;
         }
         let pitch = mapped.RowPitch as usize;
@@ -275,7 +278,7 @@ impl StripSampler {
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         unsafe {
             context
-                .Map(rows, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .Map(rows, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))
                 .context("mapping the staging texture of the rows")?;
         }
         let pitch = mapped.RowPitch as usize;
@@ -368,6 +371,7 @@ pub fn average_segments(
 }
 
 #[cfg(test)]
+#[expect(clippy::float_cmp, reason = "the tests compare exact, intended values")]
 mod tests {
     use super::*;
 

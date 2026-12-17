@@ -16,7 +16,6 @@ use windows::core::{BOOL, PCWSTR};
 /// Coordinates are physical pixels only because winit makes the process per-monitor DPI
 /// aware, so this must run after the event loop has been created.
 pub fn enumerate_monitors() -> Vec<MonitorInfo> {
-    let mut handles: Vec<HMONITOR> = Vec::new();
     unsafe extern "system" fn collect(
         monitor: HMONITOR,
         _: HDC,
@@ -27,12 +26,13 @@ pub fn enumerate_monitors() -> Vec<MonitorInfo> {
         handles.push(monitor);
         true.into()
     }
+    let mut handles: Vec<HMONITOR> = Vec::new();
     let ok = unsafe {
         EnumDisplayMonitors(
             None,
             None,
             Some(collect),
-            LPARAM(&mut handles as *mut Vec<HMONITOR> as isize),
+            LPARAM((&raw mut handles) as isize),
         )
     };
     if !ok.as_bool() {
@@ -64,7 +64,7 @@ fn monitor_info(handle: HMONITOR) -> Option<MonitorInfo> {
         },
         ..Default::default()
     };
-    if !unsafe { GetMonitorInfoW(handle, &mut info.monitorInfo) }.as_bool() {
+    if !unsafe { GetMonitorInfoW(handle, &raw mut info.monitorInfo) }.as_bool() {
         log::warn!("GetMonitorInfoW failed for {handle:?}");
         return None;
     }
@@ -72,7 +72,8 @@ fn monitor_info(handle: HMONITOR) -> Option<MonitorInfo> {
     let device_name = wide_to_string(&info.szDevice);
 
     let (mut dpi_x, mut dpi_y) = (96, 96);
-    if let Err(err) = unsafe { GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) }
+    if let Err(err) =
+        unsafe { GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &raw mut dpi_x, &raw mut dpi_y) }
     {
         log::warn!("GetDpiForMonitor failed for {device_name}: {err}");
     }
@@ -112,7 +113,7 @@ fn device_interface(adapter_device: &[u16]) -> (String, String) {
         EnumDisplayDevicesW(
             PCWSTR(adapter_device.as_ptr()),
             0,
-            &mut device,
+            &raw mut device,
             EDD_GET_DEVICE_INTERFACE_NAME,
         )
     };

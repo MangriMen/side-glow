@@ -1,5 +1,6 @@
 use super::{Rgb, SourceId, ZoneKey};
-use crate::display::layout::Insets;
+use crate::config::BlackBarsConfig;
+use crate::display::layout::{Insets, source_insets};
 use eframe::egui::{self, ViewportId};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -48,6 +49,16 @@ impl ColorBus {
 
     pub fn bars(&self, source: SourceId) -> Option<SourceBars> {
         self.bars.lock().get(&source).copied()
+    }
+
+    /// What `display::layout::source_insets` says for `source`, with the bars its capture reported.
+    pub fn source_insets(
+        &self,
+        source: SourceId,
+        bars: &BlackBarsConfig,
+        size: (u32, u32),
+    ) -> Insets {
+        source_insets(bars, size, self.bars(source).map(|b| (b.insets, b.frame)))
     }
 
     /// Drops the bars of sources that no longer have a capture.

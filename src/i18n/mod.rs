@@ -325,14 +325,15 @@ fn fill(template: &str, args: &[(&str, &dyn Display)]) -> String {
     for piece in pieces(template) {
         match piece {
             Piece::Text(text) => out.push_str(text),
-            Piece::Name(name) => match args.iter().find(|(n, _)| *n == name) {
-                Some((_, value)) => out.push_str(&value.to_string()),
-                None => {
+            Piece::Name(name) => {
+                if let Some((_, value)) = args.iter().find(|(n, _)| *n == name) {
+                    out.push_str(&value.to_string());
+                } else {
                     out.push('{');
                     out.push_str(name);
                     out.push('}');
                 }
-            },
+            }
         }
     }
     out
@@ -403,16 +404,16 @@ fn system_tag() -> Option<String> {
     // SAFETY: the first call only asks for the buffer size; the second one gets a buffer of
     // exactly that many UTF-16 units. All pointers live for the call.
     unsafe {
-        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut len).ok()?;
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &raw mut count, None, &raw mut len).ok()?;
         if len == 0 {
             return None;
         }
         let mut buffer = vec![0u16; len as usize];
         GetUserPreferredUILanguages(
             MUI_LANGUAGE_NAME,
-            &mut count,
+            &raw mut count,
             Some(PWSTR(buffer.as_mut_ptr())),
-            &mut len,
+            &raw mut len,
         )
         .ok()?;
         // A list of NUL-terminated names; the first one is the preferred.

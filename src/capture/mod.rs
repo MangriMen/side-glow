@@ -34,7 +34,7 @@ const ENDING_RECHECK: Duration = Duration::from_millis(100);
 /// A session that is still ending after this long is left to stop in the background.
 const ENDING_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Forces the software frame limiter on Windows builds that have MinUpdateInterval, for
+/// Forces the software frame limiter on Windows builds that have `MinUpdateInterval`, for
 /// testing the path older builds take.
 const SOFT_THROTTLE_ENV: &str = "SIDEGLOW_SOFT_THROTTLE";
 
@@ -183,8 +183,8 @@ struct Session {
     ended: Arc<OnceLock<String>>,
     /// When `sync` first saw the running capture ending by itself.
     ending_since: Option<Instant>,
-    /// FPS the running session was started with (its MinUpdateInterval).
-    session_fps: u32,
+    /// FPS the running session was started with (its `MinUpdateInterval`).
+    started_fps: u32,
     /// Whether the OS limits the frame rate of the running session. Without it the live
     /// FPS setting is applied by the frame handler, and changing it needs no restart.
     os_throttled: bool,
@@ -274,7 +274,7 @@ impl CaptureService {
                     control: None,
                     ended: Arc::default(),
                     ending_since: None,
-                    session_fps: plan.target_fps,
+                    started_fps: plan.target_fps,
                     os_throttled: false,
                     seen_fps: plan.target_fps,
                     restart_at: Some(now),
@@ -312,7 +312,7 @@ impl CaptureService {
             // Only a running session is restarted for a new FPS; a failed one is already
             // waiting for its retry, which picks up the new value.
             if session.control.is_some() {
-                if !session.os_throttled || plan.target_fps == session.session_fps {
+                if !session.os_throttled || plan.target_fps == session.started_fps {
                     // Nothing to restart for, or the setting went back to the running one.
                     session.restart_at = None;
                 } else if plan.target_fps != session.seen_fps {
@@ -458,7 +458,7 @@ impl Session {
                     plan.zones.len()
                 );
                 self.control = Some(control);
-                self.session_fps = plan.target_fps;
+                self.started_fps = plan.target_fps;
                 self.os_throttled = os_throttled;
                 self.started_at = Some(Instant::now());
                 self.error = None;
@@ -479,6 +479,7 @@ impl Session {
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::config::bars::ManualBars;
 
     fn monitor(name: &str, left: i32, primary: bool) -> MonitorInfo {
         use crate::config::MonitorId;
@@ -746,7 +747,7 @@ mod tests {
         assert!(bars_sources(&config, &monitors, &outputs).is_empty());
 
         config.capture.black_bars.mode = BlackBarsMode::Manual;
-        config.capture.black_bars.manual = Default::default();
+        config.capture.black_bars.manual = ManualBars::default();
         assert!(bars_sources(&config, &monitors, &outputs).is_empty());
         config.capture.black_bars.manual.left = 10.0;
         assert!(!bars_sources(&config, &monitors, &outputs).is_empty());
