@@ -365,16 +365,29 @@ mod tests {
         fps: u32,
         plan: Arc<Mutex<Arc<SourcePlan>>>,
         ended: Arc<OnceLock<String>>,
-        finished: AtomicBool,
+        /// What the capture thread returned, once it has ended.
+        result: Mutex<Option<Result<(), String>>>,
+        /// `stop` waits while this is set, like a capture stuck on a resetting GPU.
+        stop_hangs: AtomicBool,
         stopped: AtomicBool,
     }
 
     impl FakeSession {
-        /// The session ends by itself, as the frame handler does on an error; its thread
-        /// ends too unless it is `stuck`.
-        fn end(&self, reason: &str, stuck: bool) {
+        /// The capture says it is ending by itself; its thread still runs.
+        fn end(&self, reason: &str) {
             self.ended.set(reason.to_owned()).unwrap();
-            self.finished.store(!stuck, Ordering::SeqCst);
+        }
+
+        /// The capture thread ends with `result`.
+        fn finish(&self, result: Result<(), &str>) {
+            *self.result.lock() = Some(result.map_err(str::to_owned));
+        }
+
+        /// The frame handler fails: the session ends, and its thread returns the error
+        /// wrapped the way the capture library does.
+        fn fail(&self, reason: &str) {
+            self.end(reason);
+            self.finish(Err(&handler_error(reason)));
         }
 
         fn stopped(&self) -> bool {
@@ -382,21 +395,25 @@ mod tests {
         }
     }
 
+    fn handler_error(reason: &str) -> String {
+        format!("Frame handler error: {reason}")
+    }
+
     struct FakeControl(Arc<FakeSession>);
 
     impl SessionControl for FakeControl {
         fn is_finished(&self) -> bool {
-            self.0.finished.load(Ordering::SeqCst)
+            self.0.result.lock().is_some()
         }
 
         fn wait(self: Box<Self>) -> Result<(), String> {
-            self.0
-                .ended
-                .get()
-                .map_or(Ok(()), |reason| Err(reason.clone()))
+            self.0.result.lock().take().expect("waited before the end")
         }
 
         fn stop(self: Box<Self>) -> Result<(), String> {
+            while self.0.stop_hangs.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             self.0.stopped.store(true, Ordering::SeqCst);
             Ok(())
         }
@@ -429,7 +446,8 @@ mod tests {
                 fps: plan.lock().target_fps,
                 plan: plan.clone(),
                 ended: ended.clone(),
-                finished: AtomicBool::default(),
+                result: Mutex::default(),
+                stop_hangs: AtomicBool::default(),
                 stopped: AtomicBool::default(),
             });
             state.sessions.push(session.clone());
@@ -532,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn a_zone_change_reaches_the_running_session_without_a_restart() {
+    fn a_plan_change_reaches_the_running_session_without_a_restart() {
         let mut h = Harness::new(true);
         h.sync(0, Some(30));
         let mut changed = plan(30);
@@ -612,16 +630,17 @@ mod tests {
     fn a_session_that_ended_by_itself_starts_again_later_each_time() {
         let mut h = Harness::new(true);
         h.sync(0, Some(30));
-        h.session(0).end("device lost", false);
+        h.session(0).fail("device lost");
         assert_eq!(h.sync(1000, Some(30)), Some(3000));
-        assert_eq!(h.status(), failed("device lost"));
+        // The status shows what the capture thread returned.
+        assert_eq!(h.status(), failed(&handler_error("device lost")));
 
         assert_eq!(h.sync(4000, Some(30)), None);
         assert_eq!(h.started(), 2);
         assert_eq!(h.status(), SessionStatus::Running);
 
         // A short run doesn't clear the failures: the next wait is longer.
-        h.session(1).end("device lost", false);
+        h.session(1).fail("device lost");
         assert_eq!(h.sync(5000, Some(30)), Some(6000));
     }
 
@@ -629,11 +648,11 @@ mod tests {
     fn a_healthy_run_clears_the_failures() {
         let mut h = Harness::new(true);
         h.sync(0, Some(30));
-        h.session(0).end("device lost", false);
+        h.session(0).fail("device lost");
         h.sync(1000, Some(30));
         h.sync(4000, Some(30));
 
-        h.session(1).end("device lost", false);
+        h.session(1).fail("device lost");
         let after_a_healthy_run = 4000 + HEALTHY_RUN.as_secs() * 1000;
         assert_eq!(h.sync(after_a_healthy_run, Some(30)), Some(3000));
     }
@@ -649,7 +668,7 @@ mod tests {
         h.sync(3500, Some(60));
         assert_eq!(h.started(), 2);
 
-        h.session(1).end("device lost", false);
+        h.session(1).fail("device lost");
         assert_eq!(h.sync(4000, Some(60)), Some(3000));
     }
 
@@ -657,7 +676,7 @@ mod tests {
     fn a_session_that_is_slow_to_end_is_watched_and_then_left_to_stop() {
         let mut h = Harness::new(true);
         h.sync(0, Some(30));
-        h.session(0).end("device lost", true);
+        h.session(0).end("device lost");
         // Its thread still runs: look again soon, while it still counts as running.
         assert_eq!(h.sync(100, Some(30)), Some(100));
         assert_eq!(h.status(), SessionStatus::Running);
@@ -677,12 +696,52 @@ mod tests {
     fn a_session_that_ends_while_watched_is_started_again_as_usual() {
         let mut h = Harness::new(true);
         h.sync(0, Some(30));
-        h.session(0).end("device lost", true);
+        h.session(0).end("device lost");
         h.sync(100, Some(30));
-        h.session(0).finished.store(true, Ordering::SeqCst);
+        h.session(0).finish(Err(&handler_error("device lost")));
         assert_eq!(h.sync(200, Some(30)), Some(3000));
-        assert_eq!(h.status(), failed("device lost"));
+        assert_eq!(h.status(), failed(&handler_error("device lost")));
         assert!(!h.session(0).stopped());
+    }
+
+    #[test]
+    fn a_capture_that_closes_without_an_error_counts_as_stopped() {
+        // A closed capture item (a monitor unplugged) ends the thread without an error.
+        let mut h = Harness::new(true);
+        h.sync(0, Some(30));
+        h.session(0).end("capture item closed");
+        h.session(0).finish(Ok(()));
+        assert_eq!(h.sync(100, Some(30)), Some(3000));
+        assert_eq!(h.status(), failed("capture stopped"));
+    }
+
+    #[test]
+    fn a_stopped_session_ending_late_does_not_mark_its_successor() {
+        let mut h = Harness::new(true);
+        h.sync(0, Some(30));
+        h.sync(100, Some(60));
+        h.sync(500, Some(60));
+        assert_eq!(h.started(), 2);
+
+        // The old capture says it ends while it is being stopped.
+        h.session(0).end("device lost");
+        assert_eq!(h.sync(600, Some(60)), None);
+        assert_eq!(h.sync(3000, Some(60)), None);
+        assert_eq!(h.status(), SessionStatus::Running);
+        assert_eq!(h.started(), 2);
+    }
+
+    #[test]
+    fn a_stop_that_hangs_does_not_hold_up_sync() {
+        let mut h = Harness::new(true);
+        h.sync(0, Some(30));
+        h.session(0).stop_hangs.store(true, Ordering::SeqCst);
+        assert_eq!(h.sync(100, None), None);
+        assert!(!h.session(0).stopped());
+
+        h.session(0).stop_hangs.store(false, Ordering::SeqCst);
+        h.settle();
+        assert!(h.session(0).stopped());
     }
 
     #[test]
