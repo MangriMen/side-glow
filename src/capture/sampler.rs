@@ -1,8 +1,8 @@
 //! Reads capture zones back from the GPU and averages them into segment colors.
 
+use super::average::{ChannelOrder, Pixels, average_segments};
 use super::bars::{LINES, extract_columns, extract_rows, line_position};
 use crate::glow::Rgb;
-use crate::glow::color::SRGB_TO_LINEAR;
 use anyhow::{Context as _, Result};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BOX, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
@@ -28,15 +28,40 @@ pub struct ZoneSampler {
     copied: Option<CopiedZone>,
 }
 
-/// What was copied: its layout, and the segments to average, which are fixed when the zone
-/// is copied so that a read that comes later (a late frame) can't mix them with a newer
-/// picture rectangle.
+/// What was copied (its size is the size of the staging texture): its channel order, and the
+/// segments to average, which are fixed when the zone is copied so that a read that comes
+/// later (a late frame) can't mix them with a newer picture rectangle.
 struct CopiedZone {
-    width: u32,
-    height: u32,
     order: ChannelOrder,
     /// Segments along the zone, as fractions of the zone.
     spans: Vec<(f32, f32)>,
+}
+
+/// A captured frame, with its description read and its format checked once for all the
+/// copies made from it.
+pub struct FrameTexture<'a> {
+    texture: &'a ID3D11Texture2D,
+    width: u32,
+    height: u32,
+    format: DXGI_FORMAT,
+    order: ChannelOrder,
+}
+
+impl<'a> FrameTexture<'a> {
+    pub fn new(texture: &'a ID3D11Texture2D) -> Result<Self> {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: plain COM call on a live texture, writing into a local.
+        unsafe { texture.GetDesc(&raw mut desc) };
+        let order = channel_order(desc.Format)
+            .with_context(|| format!("unsupported frame format {:?}", desc.Format))?;
+        Ok(Self {
+            texture,
+            width: desc.Width,
+            height: desc.Height,
+            format: desc.Format,
+            order,
+        })
+    }
 }
 
 struct Staging {
@@ -44,6 +69,33 @@ struct Staging {
     width: u32,
     height: u32,
     format: DXGI_FORMAT,
+}
+
+impl Staging {
+    /// Maps the texture for reading, waiting for the GPU to finish copying into it, and
+    /// passes its bytes and row pitch to `read`. The texture is unmapped before returning.
+    fn map<T>(
+        &self,
+        context: &ID3D11DeviceContext,
+        read: impl FnOnce(&[u8], usize) -> T,
+    ) -> windows::core::Result<T> {
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: a staging texture with CPU read access, on the context it was copied with.
+        unsafe { context.Map(&self.texture, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))? };
+        let pitch = mapped.RowPitch as usize;
+        // SAFETY: the mapped texture is `width` pixels of 4 bytes wide and `height` rows
+        // tall, `pitch` bytes apart; the last row is not padded up to the pitch.
+        let data = unsafe {
+            std::slice::from_raw_parts(
+                mapped.pData.cast::<u8>(),
+                pitch * (self.height as usize - 1) + self.width as usize * 4,
+            )
+        };
+        let value = read(data, pitch);
+        // SAFETY: mapped above; `data` is not used past this point.
+        unsafe { context.Unmap(&self.texture, 0) };
+        Ok(value)
+    }
 }
 
 /// A capture zone inside the frame: `(x0, y0, x1, y1)`, end-exclusive.
@@ -97,19 +149,14 @@ impl ZoneSampler {
         &mut self,
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
-        frame: &ID3D11Texture2D,
+        frame: &FrameTexture,
         zone: Zone,
         spans: Vec<(f32, f32)>,
     ) -> Result<()> {
         self.copied = None;
         let (x0, y0, x1, y1) = zone;
         let (width, height) = (x1 - x0, y1 - y0);
-
-        let mut frame_desc = D3D11_TEXTURE2D_DESC::default();
-        unsafe { frame.GetDesc(&raw mut frame_desc) };
-        let order = ChannelOrder::from_format(frame_desc.Format)
-            .with_context(|| format!("unsupported frame format {:?}", frame_desc.Format))?;
-        let staging = ensure_staging(&mut self.staging, device, width, height, frame_desc.Format)?;
+        let staging = ensure_staging(&mut self.staging, device, width, height, frame.format)?;
 
         let region = D3D11_BOX {
             left: x0,
@@ -120,12 +167,19 @@ impl ZoneSampler {
             back: 1,
         };
         unsafe {
-            context.CopySubresourceRegion(staging, 0, 0, 0, 0, frame, 0, Some(&raw const region));
+            context.CopySubresourceRegion(
+                staging,
+                0,
+                0,
+                0,
+                0,
+                frame.texture,
+                0,
+                Some(&raw const region),
+            );
         }
         self.copied = Some(CopiedZone {
-            width,
-            height,
-            order,
+            order: frame.order,
             spans,
         });
         Ok(())
@@ -139,36 +193,20 @@ impl ZoneSampler {
         along_y: bool,
         stride: u32,
     ) -> Result<Vec<Rgb>> {
-        let CopiedZone {
-            width,
-            height,
-            order,
-            spans,
-        } = self.copied.take().context("no zone was copied")?;
-        let staging = &self.staging.as_ref().context("no staging texture")?.texture;
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        unsafe {
-            context
-                .Map(staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))
-                .context("mapping staging texture")?;
-        }
-
-        let pixels = Pixels {
-            // The last row is not padded up to the full pitch.
-            data: unsafe {
-                std::slice::from_raw_parts(
-                    mapped.pData.cast::<u8>(),
-                    (mapped.RowPitch * (height - 1) + width * 4) as usize,
-                )
-            },
-            width,
-            height,
-            row_pitch: mapped.RowPitch as usize,
-            order,
-        };
-        let colors = average_segments(&pixels, along_y, &spans, stride);
-        unsafe { context.Unmap(staging, 0) };
-        Ok(colors)
+        let CopiedZone { order, spans } = self.copied.take().context("no zone was copied")?;
+        let staging = self.staging.as_ref().context("no staging texture")?;
+        staging
+            .map(context, |data, row_pitch| {
+                let pixels = Pixels {
+                    data,
+                    width: staging.width,
+                    height: staging.height,
+                    row_pitch,
+                    order,
+                };
+                average_segments(&pixels, along_y, &spans, stride)
+            })
+            .context("mapping staging texture")
     }
 }
 
@@ -180,8 +218,9 @@ impl ZoneSampler {
 pub struct StripSampler {
     columns: Option<Staging>,
     rows: Option<Staging>,
-    /// Size of the frame the lines were copied from, until they are read.
-    copied: Option<(u32, u32)>,
+    /// Lines were copied and not read yet. Their length is the frame size the staging
+    /// textures were made for.
+    copied: bool,
 }
 
 /// Brightness lines read from one frame.
@@ -194,12 +233,12 @@ pub struct Strips {
 
 impl StripSampler {
     pub fn is_copied(&self) -> bool {
-        self.copied.is_some()
+        self.copied
     }
 
     /// Forgets a copy that wasn't read.
     pub fn discard(&mut self) {
-        self.copied = None;
+        self.copied = false;
     }
 
     /// Queues the copy of the lines of `frame`.
@@ -207,20 +246,17 @@ impl StripSampler {
         &mut self,
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
-        frame: &ID3D11Texture2D,
+        frame: &FrameTexture,
     ) -> Result<()> {
-        self.copied = None;
-        let mut desc = D3D11_TEXTURE2D_DESC::default();
-        unsafe { frame.GetDesc(&raw mut desc) };
-        ChannelOrder::from_format(desc.Format)
-            .with_context(|| format!("unsupported frame format {:?}", desc.Format))?;
-        let (width, height) = (desc.Width, desc.Height);
+        self.copied = false;
+        let (width, height) = (frame.width, frame.height);
         if width == 0 || height == 0 {
             return Ok(());
         }
         let count = LINES as u32;
-        let columns = ensure_staging(&mut self.columns, device, count, height, desc.Format)?;
-        let rows = ensure_staging(&mut self.rows, device, width, count, desc.Format)?;
+        let columns = ensure_staging(&mut self.columns, device, count, height, frame.format)?;
+        let rows = ensure_staging(&mut self.rows, device, width, count, frame.format)?;
+        let texture = frame.texture;
 
         for i in 0..LINES {
             let x = line_position(i, width);
@@ -243,51 +279,35 @@ impl StripSampler {
             };
             let (column, row) = (&raw const column, &raw const row);
             unsafe {
-                context.CopySubresourceRegion(columns, 0, i as u32, 0, 0, frame, 0, Some(column));
-                context.CopySubresourceRegion(rows, 0, 0, i as u32, 0, frame, 0, Some(row));
+                context.CopySubresourceRegion(columns, 0, i as u32, 0, 0, texture, 0, Some(column));
+                context.CopySubresourceRegion(rows, 0, 0, i as u32, 0, texture, 0, Some(row));
             }
         }
-        self.copied = Some((width, height));
+        self.copied = true;
         Ok(())
     }
 
     /// Reads back the lines queued by the last `copy`.
     pub fn read(&mut self, context: &ID3D11DeviceContext) -> Result<Option<Strips>> {
-        let Some((width, height)) = self.copied.take() else {
+        if !std::mem::take(&mut self.copied) {
             return Ok(None);
-        };
-        let columns = &self.columns.as_ref().context("no staging texture")?.texture;
-        let rows = &self.rows.as_ref().context("no staging texture")?.texture;
-        let (width, height, count) = (width as usize, height as usize, LINES);
-
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        unsafe {
-            context
-                .Map(columns, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))
-                .context("mapping the staging texture of the columns")?;
         }
-        let pitch = mapped.RowPitch as usize;
-        // SAFETY: the texture is `count` pixels wide and `height` rows tall; the last row is
-        // not padded up to the pitch.
-        let data = unsafe {
-            std::slice::from_raw_parts(mapped.pData.cast::<u8>(), pitch * (height - 1) + count * 4)
-        };
-        let column_lines = extract_columns(data, pitch, count, height);
-        unsafe { context.Unmap(columns, 0) };
+        let columns = self.columns.as_ref().context("no staging texture")?;
+        let rows = self.rows.as_ref().context("no staging texture")?;
+        // The columns are `count` pixels wide and as tall as the frame, the rows as wide as
+        // the frame and `count` rows tall.
+        let (width, height, count) = (rows.width as usize, columns.height as usize, LINES);
 
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        unsafe {
-            context
-                .Map(rows, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))
-                .context("mapping the staging texture of the rows")?;
-        }
-        let pitch = mapped.RowPitch as usize;
-        // SAFETY: as above, `width` pixels wide and `count` rows tall.
-        let data = unsafe {
-            std::slice::from_raw_parts(mapped.pData.cast::<u8>(), pitch * (count - 1) + width * 4)
-        };
-        let row_lines = extract_rows(data, pitch, width, count);
-        unsafe { context.Unmap(rows, 0) };
+        let column_lines = columns
+            .map(context, |data, pitch| {
+                extract_columns(data, pitch, count, height)
+            })
+            .context("mapping the staging texture of the columns")?;
+        let row_lines = rows
+            .map(context, |data, pitch| {
+                extract_rows(data, pitch, width, count)
+            })
+            .context("mapping the staging texture of the rows")?;
 
         Ok(Some(Strips {
             columns: column_lines,
@@ -296,159 +316,11 @@ impl StripSampler {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChannelOrder {
-    Rgba,
-    Bgra,
-}
-
-impl ChannelOrder {
-    fn from_format(format: DXGI_FORMAT) -> Option<Self> {
-        match format {
-            DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => Some(Self::Rgba),
-            DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB => Some(Self::Bgra),
-            _ => None,
-        }
-    }
-}
-
-/// 8-bit, 4-channel pixels whose rows may be padded to `row_pitch` bytes.
-pub struct Pixels<'a> {
-    pub data: &'a [u8],
-    pub width: u32,
-    pub height: u32,
-    pub row_pitch: usize,
-    pub order: ChannelOrder,
-}
-
-/// Averages each span (fractions along y if `along_y`, otherwise along x) in linear light,
-/// looking at every `stride`-th pixel in both directions.
-pub fn average_segments(
-    pixels: &Pixels,
-    along_y: bool,
-    spans: &[(f32, f32)],
-    stride: u32,
-) -> Vec<Rgb> {
-    let stride = stride.max(1) as usize;
-    let (width, height) = (pixels.width as usize, pixels.height as usize);
-    let axis_len = if along_y { height } else { width };
-    let (r_at, b_at) = match pixels.order {
-        ChannelOrder::Rgba => (0, 2),
-        ChannelOrder::Bgra => (2, 0),
-    };
-    let lut = &*SRGB_TO_LINEAR;
-
-    spans
-        .iter()
-        .map(|&(from, to)| {
-            let start = ((from * axis_len as f32).floor() as usize).min(axis_len.saturating_sub(1));
-            let end = ((to * axis_len as f32).ceil() as usize).clamp(start + 1, axis_len);
-            let (rows, cols) = if along_y {
-                (start..end, 0..width)
-            } else {
-                (0..height, start..end)
-            };
-
-            let mut sum = [0.0f32; 3];
-            let mut count = 0u32;
-            for y in rows.step_by(stride) {
-                let row = &pixels.data[y * pixels.row_pitch..];
-                for x in cols.clone().step_by(stride) {
-                    let px = &row[x * 4..x * 4 + 4];
-                    sum[0] += lut[px[r_at] as usize];
-                    sum[1] += lut[px[1] as usize];
-                    sum[2] += lut[px[b_at] as usize];
-                    count += 1;
-                }
-            }
-            if count == 0 {
-                [0.0; 3]
-            } else {
-                sum.map(|s| s / count as f32)
-            }
-        })
-        .collect()
-}
-
-#[cfg(test)]
-#[expect(clippy::float_cmp, reason = "the tests compare exact, intended values")]
-mod tests {
-    use super::*;
-
-    /// Builds a padded image where the top half is `top` and the bottom half is `bottom`.
-    fn split_image(width: u32, height: u32, pad: usize, top: [u8; 4], bottom: [u8; 4]) -> Vec<u8> {
-        let row_pitch = width as usize * 4 + pad;
-        let mut data = vec![0xAB; row_pitch * height as usize];
-        for y in 0..height as usize {
-            let px = if y < height as usize / 2 { top } else { bottom };
-            for x in 0..width as usize {
-                data[y * row_pitch + x * 4..][..4].copy_from_slice(&px);
-            }
-        }
-        data
-    }
-
-    #[test]
-    fn padding_is_skipped() {
-        for pad in [0, 12, 64] {
-            let data = split_image(6, 8, pad, [255, 0, 0, 255], [0, 0, 255, 255]);
-            let pixels = Pixels {
-                data: &data,
-                width: 6,
-                height: 8,
-                row_pitch: 6 * 4 + pad,
-                order: ChannelOrder::Rgba,
-            };
-            let colors = average_segments(&pixels, true, &[(0.0, 0.5), (0.5, 1.0)], 1);
-            assert_eq!(colors, [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], "pad {pad}");
-        }
-    }
-
-    #[test]
-    fn bgra_is_swizzled() {
-        let data = split_image(2, 2, 0, [255, 0, 0, 255], [255, 0, 0, 255]);
-        let pixels = Pixels {
-            data: &data,
-            width: 2,
-            height: 2,
-            row_pitch: 8,
-            order: ChannelOrder::Bgra,
-        };
-        assert_eq!(
-            average_segments(&pixels, true, &[(0.0, 1.0)], 1),
-            [[0.0, 0.0, 1.0]]
-        );
-    }
-
-    #[test]
-    fn averages_in_linear_light() {
-        // Half black, half white averages to 0.5 linear, not sRGB 128.
-        let data = split_image(4, 4, 0, [0, 0, 0, 255], [255, 255, 255, 255]);
-        let pixels = Pixels {
-            data: &data,
-            width: 4,
-            height: 4,
-            row_pitch: 16,
-            order: ChannelOrder::Rgba,
-        };
-        let [r, _, _] = average_segments(&pixels, false, &[(0.0, 1.0)], 1)[0];
-        assert!((r - 0.5).abs() < 1e-6);
-    }
-
-    #[test]
-    fn tiny_spans_still_sample_a_pixel() {
-        let data = split_image(1, 3, 0, [255, 255, 255, 255], [255, 255, 255, 255]);
-        let pixels = Pixels {
-            data: &data,
-            width: 1,
-            height: 3,
-            row_pitch: 4,
-            order: ChannelOrder::Rgba,
-        };
-        let spans: Vec<_> = (0..8)
-            .map(|i| (i as f32 / 8.0, (i + 1) as f32 / 8.0))
-            .collect();
-        let colors = average_segments(&pixels, true, &spans, 4);
-        assert!(colors.iter().all(|c| *c == [1.0, 1.0, 1.0]));
+/// The channel order of a frame format, or `None` for a format the sampler can't read.
+fn channel_order(format: DXGI_FORMAT) -> Option<ChannelOrder> {
+    match format {
+        DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => Some(ChannelOrder::Rgba),
+        DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB => Some(ChannelOrder::Bgra),
+        _ => None,
     }
 }

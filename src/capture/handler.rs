@@ -1,9 +1,8 @@
 use super::bars::{BarsTracker, DETECT_INTERVAL, detect};
-use super::sampler::{StripSampler, ZoneSampler};
-use super::{SourcePlan, zone_geometry};
+use super::plan::{SourcePlan, zone_geometry};
+use super::sampler::{FrameTexture, StripSampler, ZoneSampler};
 use crate::config::BlackBarsMode;
 use crate::display::layout::{Insets, content_rect};
-use crate::glow::SourceId;
 use crate::glow::bus::{ColorBus, SourceBars};
 use parking_lot::{Condvar, Mutex};
 use std::sync::{Arc, OnceLock};
@@ -317,7 +316,7 @@ impl ZoneCapture {
         let limited = !self.os_throttled || plan.target_fps != self.session_fps;
         let interval = Duration::from_secs(1) / plan.target_fps.max(1);
 
-        let texture = frame.as_raw_texture();
+        let texture = FrameTexture::new(frame.as_raw_texture())?;
         let mut state = self.shared.state.lock();
         let now = Instant::now();
         let accepted = !limited || state.limiter.accept(now, interval);
@@ -349,7 +348,7 @@ impl ZoneCapture {
             // is due when the last one is old enough, and a copy that was dropped without
             // being read is made again.
             if auto && last_strips.is_none_or(|t| now.duration_since(t) >= DETECT_INTERVAL) {
-                strips.copy(&self.device, context, texture)?;
+                strips.copy(&self.device, context, &texture)?;
             } else {
                 strips.discard();
             }
@@ -360,7 +359,7 @@ impl ZoneCapture {
                 BlackBarsMode::Manual => Insets::from_manual(width, height, &plan.bars.manual),
             };
             self.shared.bus.publish_bars(
-                SourceId::of(&plan.monitor),
+                plan.source,
                 SourceBars {
                     insets,
                     frame: (width, height),
@@ -371,7 +370,7 @@ impl ZoneCapture {
             let content = content_rect(width, height, insets);
             for (zone, sampler) in plan.zones.iter().zip(samplers) {
                 let (rect, spans) = zone_geometry((width, height), content, zone);
-                sampler.copy_zone(&self.device, context, texture, rect, spans)?;
+                sampler.copy_zone(&self.device, context, &texture, rect, spans)?;
             }
         }
 
