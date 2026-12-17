@@ -41,6 +41,8 @@ Get-Content .\SideGlow.exe.sha256
   fades out completely while the cursor is on that monitor, with either backing.
 - Global segment, sampling depth and opacity settings, with per-output overrides.
 - Frame-rate independent smoothing, linear-light color averaging, dithered gradients.
+- English and Russian interface, chosen by the **Language** setting (Auto follows the display
+  language of Windows).
 - Low overhead: only the edge zones are read back from the GPU, and nothing is redrawn
   while the screen doesn't change.
 
