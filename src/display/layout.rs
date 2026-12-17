@@ -536,20 +536,7 @@ pub fn new_manual_output(
 mod tests {
     use super::*;
     use crate::config::MonitorId;
-
-    fn monitor(name: &str, rect: PxRect, primary: bool) -> MonitorInfo {
-        MonitorInfo {
-            id: MonitorId {
-                device_path: format!("path-{name}"),
-                device_name: format!(r"\\.\{name}"),
-                name: name.into(),
-            },
-            handle: rect.left as isize * 7 + rect.top as isize + 1,
-            rect,
-            scale: 1.0,
-            is_primary: primary,
-        }
-    }
+    use crate::display::test_support::{center_and_right, monitor};
 
     #[test]
     fn manual_output_links_primary_to_another_monitor() {
@@ -853,11 +840,7 @@ mod tests {
     }
 
     fn zone_output(mapping: SegmentMapping, bars: BlackBarsConfig) -> ResolvedOutput {
-        let monitors = [
-            monitor("C", PxRect::new(0, 0, 2560, 1440), true),
-            // Shorter monitor on the right, starting 360 px lower.
-            monitor("R", PxRect::new(2560, 360, 1920, 720), false),
-        ];
+        let monitors = center_and_right();
         let sources = source_monitors(&Config::default(), &monitors);
         let mut outputs = auto_outputs(&monitors, &sources, &[]);
         outputs[0].mapping = mapping;

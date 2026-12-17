@@ -536,7 +536,10 @@ fn legend(painter: &egui::Painter, origin: Pos2, rows: &[(Color32, &str)]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::CaptureConfig;
+    use crate::config::{CaptureConfig, GlowMode};
+    use crate::display::MonitorInfo;
+    use crate::display::layout::resolve;
+    use crate::display::test_support::{Change, center_and_right, center_to_right};
 
     fn capture(depth: u32, segments: u32) -> CaptureConfig {
         CaptureConfig {
@@ -685,5 +688,149 @@ mod tests {
         let rows = legend_rows(&spec, true);
         assert_eq!(rows.len(), 3);
         assert!(rows.iter().any(|(_, t)| *t == tr(Key::LegendHiddenMarks)));
+    }
+
+    // The marks in the bars (and so the cutout) are only there while the preview is hidden
+    // from the capture, so that is on in the base config.
+    fn base_config() -> Config {
+        let mut config = center_to_right();
+        config.hide_preview_from_capture = true;
+        config
+    }
+
+    fn preview_of(
+        config: &Config,
+        monitors: &[MonitorInfo],
+        insets: Insets,
+        bars_glow: bool,
+    ) -> PreviewSpec {
+        let outputs = resolve(config, monitors);
+        let group = PreviewGroup {
+            source: &monitors[0],
+            outputs: outputs.iter().collect(),
+            bars_glow,
+        };
+        PreviewSpec::new(&group, insets, config)
+    }
+
+    fn preview(change: impl FnOnce(&mut Config), insets: Insets, bars_glow: bool) -> PreviewSpec {
+        let mut config = base_config();
+        change(&mut config);
+        preview_of(&config, &center_and_right(), insets, bars_glow)
+    }
+
+    #[test]
+    fn equal_config_and_insets_give_an_equal_preview() {
+        let insets = Insets::symmetric(100, 0);
+        for bars_glow in [false, true] {
+            assert_eq!(
+                preview(|_| {}, insets, bars_glow),
+                preview(|_| {}, insets, bars_glow),
+                "bars_glow {bars_glow}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_the_preview_shows_changes_it() {
+        let changes: Vec<Change> = vec![
+            ("capture.black_bars.mode", |c| {
+                c.capture.black_bars.mode = BlackBarsMode::Manual;
+            }),
+            ("capture.segments", |c| c.capture.segments = 16),
+            ("capture.zone_depth_px", |c| c.capture.zone_depth_px = 200),
+            ("hide_preview_from_capture", |c| {
+                c.hide_preview_from_capture = false
+            }),
+            ("bars_glow.cutout_enabled", |c| {
+                c.bars_glow.cutout_enabled = true
+            }),
+        ];
+        let base = preview(|_| {}, Insets::default(), true);
+        for (name, change) in changes {
+            assert_ne!(
+                preview(change, Insets::default(), true),
+                base,
+                "{name} must change the preview"
+            );
+        }
+        assert_ne!(
+            preview(|_| {}, Insets::symmetric(100, 0), true),
+            base,
+            "insets must change the preview"
+        );
+    }
+
+    #[test]
+    fn the_cutout_changes_the_preview_only_while_it_is_on() {
+        let moved = Cutout {
+            x0: 20.0,
+            y0: 70.0,
+            x1: 80.0,
+            y1: 90.0,
+        };
+        let on = |cutout: Cutout| {
+            preview(
+                move |c| {
+                    c.bars_glow.cutout_enabled = true;
+                    c.bars_glow.cutout = cutout;
+                },
+                Insets::default(),
+                true,
+            )
+        };
+        assert_ne!(on(Cutout::default()), on(moved));
+
+        let off = |cutout: Cutout| {
+            preview(
+                move |c| c.bars_glow.cutout = cutout,
+                Insets::default(),
+                true,
+            )
+        };
+        assert_eq!(off(Cutout::default()), off(moved));
+    }
+
+    #[test]
+    fn what_the_preview_does_not_show_keeps_it() {
+        let changes: Vec<Change> = vec![
+            ("look.brightness", |c| c.look.brightness = 1.5),
+            ("look.opacity", |c| c.look.opacity = 0.5),
+            ("look.backing", |c| c.look.backing = GlowMode::Dedicated),
+            ("look.fade_ms", |c| c.look.fade_ms = 300.0),
+            ("bars_glow.opacity", |c| c.bars_glow.opacity = 0.5),
+            ("capture.target_fps", |c| c.capture.target_fps = 60),
+            ("hide_from_capture", |c| {
+                c.hide_from_capture = !c.hide_from_capture
+            }),
+        ];
+        let insets = Insets::symmetric(100, 0);
+        for bars_glow in [false, true] {
+            let base = preview(|_| {}, insets, bars_glow);
+            for &(name, change) in &changes {
+                assert_eq!(
+                    preview(change, insets, bars_glow),
+                    base,
+                    "{name} must not change the preview (bars_glow {bars_glow})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_group_without_the_bars_glow_ignores_its_settings() {
+        let base = preview(|_| {}, Insets::default(), false);
+        let hidden = preview(
+            |c| c.hide_preview_from_capture = false,
+            Insets::default(),
+            false,
+        );
+        let cutout = preview(
+            |c| c.bars_glow.cutout_enabled = true,
+            Insets::default(),
+            false,
+        );
+        assert_eq!(hidden, base);
+        assert_eq!(cutout, base);
     }
 }

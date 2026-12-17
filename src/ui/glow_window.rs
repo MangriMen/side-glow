@@ -248,8 +248,118 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::OutputKey;
-    use crate::display::layout::SegmentLayout;
+    use crate::config::{BlackBarsMode, Config, OutputKey, SegmentMapping};
+    use crate::display::layout::{SegmentLayout, resolve};
+    use crate::display::test_support::{Change, center_and_right, center_to_right};
+
+    fn spec_with(change: impl FnOnce(&mut Config), fps: u32) -> GlowSpec {
+        let mut config = center_to_right();
+        change(&mut config);
+        let output = resolve(&config, &center_and_right()).remove(0);
+        GlowSpec::new(&output, &config.look, fps)
+    }
+
+    #[test]
+    fn equal_config_gives_an_equal_spec() {
+        assert_eq!(spec_with(|_| {}, 30), spec_with(|_| {}, 30));
+    }
+
+    #[test]
+    fn every_setting_of_the_glow_changes_the_spec() {
+        let changes: Vec<Change> = vec![
+            ("look.backing", |c| c.look.backing = GlowMode::Dedicated),
+            ("look.opacity", |c| c.look.opacity = 0.5),
+            ("look.black_transparent", |c| {
+                c.look.black_transparent = false
+            }),
+            ("look.glow_spread", |c| c.look.glow_spread = 0.2),
+            ("look.brightness", |c| c.look.brightness = 1.5),
+            ("look.saturation", |c| c.look.saturation = 1.5),
+            ("look.smoothing_ms", |c| c.look.smoothing_ms = 300.0),
+            ("look.fade_on_hover", |c| c.look.fade_on_hover = true),
+            ("look.fade_ms", |c| c.look.fade_ms = 300.0),
+            ("output.mode", |c| {
+                c.outputs[0].mode = Some(GlowMode::Dedicated);
+            }),
+            ("output.fade_on_hover", |c| {
+                c.outputs[0].fade_on_hover = Some(true);
+            }),
+            ("output.opacity", |c| c.outputs[0].opacity = Some(0.5)),
+            ("output.glow_spread", |c| {
+                c.outputs[0].glow_spread = Some(0.2)
+            }),
+            ("output.brightness", |c| c.outputs[0].brightness = Some(1.5)),
+            ("output.mapping", |c| {
+                c.outputs[0].mapping = SegmentMapping::Aligned;
+            }),
+        ];
+        let base = spec_with(|_| {}, 10);
+        for (name, change) in changes {
+            assert_ne!(spec_with(change, 10), base, "{name} must change the spec");
+        }
+        // The animation frame follows twice the capture rate.
+        assert_ne!(
+            spec_with(|_| {}, 20),
+            base,
+            "capture fps must change the spec"
+        );
+    }
+
+    #[test]
+    fn settings_the_glow_does_not_use_keep_the_spec() {
+        let changes: Vec<Change> = vec![
+            ("capture.segments", |c| c.capture.segments = 16),
+            ("capture.zone_depth_px", |c| c.capture.zone_depth_px = 200),
+            ("capture.sample_stride", |c| c.capture.sample_stride = 8),
+            ("capture.black_bars.mode", |c| {
+                c.capture.black_bars.mode = BlackBarsMode::Manual;
+            }),
+            ("bars_glow.opacity", |c| c.bars_glow.opacity = 0.5),
+            ("bars_glow.enabled", |c| {
+                c.bars_glow.enabled = !c.bars_glow.enabled
+            }),
+            ("bars_glow.cutout_enabled", |c| {
+                c.bars_glow.cutout_enabled = !c.bars_glow.cutout_enabled;
+            }),
+            ("hide_from_capture", |c| {
+                c.hide_from_capture = !c.hide_from_capture
+            }),
+            ("hide_preview_from_capture", |c| {
+                c.hide_preview_from_capture = !c.hide_preview_from_capture;
+            }),
+            ("show_zone_preview", |c| {
+                c.show_zone_preview = !c.show_zone_preview
+            }),
+        ];
+        let base = spec_with(|_| {}, 30);
+        for (name, change) in changes {
+            assert_eq!(
+                spec_with(change, 30),
+                base,
+                "{name} must not change the spec"
+            );
+        }
+        // Both rates are capped at 60 animation frames a second.
+        assert_eq!(spec_with(|_| {}, 60), base);
+    }
+
+    #[test]
+    fn an_override_equal_to_the_global_value_keeps_the_spec() {
+        let base = spec_with(|_| {}, 30);
+        let same = spec_with(
+            |c| {
+                let look = c.look.clone();
+                let output = &mut c.outputs[0];
+                output.mode = Some(look.backing);
+                output.fade_on_hover = Some(look.fade_on_hover);
+                output.opacity = Some(look.opacity);
+                output.glow_spread = Some(look.glow_spread);
+                output.brightness = Some(look.brightness);
+            },
+            30,
+        );
+        assert_eq!(same, base);
+    }
 
     fn spec(anchor: Edge, mode: GlowMode) -> GlowSpec {
         GlowSpec {

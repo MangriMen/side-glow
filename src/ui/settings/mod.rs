@@ -310,6 +310,12 @@ fn capture_section(ui: &mut egui::Ui, capture: &mut CaptureConfig) {
     );
 }
 
+/// The manual bars are the same for every monitor, so only one source can give them.
+fn only_source_with_bars(schemes: &[SourceScheme]) -> Option<&SourceScheme> {
+    let mut with_bars = schemes.iter().filter(|s| s.insets != Insets::default());
+    with_bars.next().filter(|_| with_bars.next().is_none())
+}
+
 fn black_bars_section(
     ui: &mut egui::Ui,
     config: &mut Config,
@@ -347,10 +353,7 @@ fn black_bars_section(
     match bars.mode {
         BlackBarsMode::Off => {}
         BlackBarsMode::Auto => {
-            // The manual bars are the same for every monitor, so only one source can give them.
-            let mut with_bars = schemes.iter().filter(|s| s.insets != Insets::default());
-            let found = with_bars.next().filter(|_| with_bars.next().is_none());
-            if let Some(s) = found
+            if let Some(s) = only_source_with_bars(&schemes)
                 && ui
                     .button(tr(Key::UseAsManual))
                     .on_hover_text(tr(Key::HelpBarsUseAsManual))
@@ -436,5 +439,53 @@ fn black_bars_section(
             }
             ui.weak(tr(Key::CutoutHint));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scheme(name: &str, insets: Insets) -> SourceScheme {
+        SourceScheme {
+            name: name.into(),
+            size: (2560, 1440),
+            insets,
+            reported: true,
+        }
+    }
+
+    fn bars() -> Insets {
+        Insets::symmetric(0, 100)
+    }
+
+    fn name_of(found: Option<&SourceScheme>) -> Option<&str> {
+        found.map(|s| s.name.as_str())
+    }
+
+    #[test]
+    fn no_source_gives_no_manual_bars() {
+        assert_eq!(name_of(only_source_with_bars(&[])), None);
+        let plain = [scheme("a", Insets::default())];
+        assert_eq!(name_of(only_source_with_bars(&plain)), None);
+    }
+
+    #[test]
+    fn the_only_source_with_bars_gives_them() {
+        let one = [scheme("a", bars())];
+        assert_eq!(name_of(only_source_with_bars(&one)), Some("a"));
+        let among = [
+            scheme("a", Insets::default()),
+            scheme("b", bars()),
+            scheme("c", Insets::default()),
+        ];
+        assert_eq!(name_of(only_source_with_bars(&among)), Some("b"));
+    }
+
+    #[test]
+    fn two_sources_with_bars_give_none() {
+        // Which of them to take as the manual bars would be a guess.
+        let two = [scheme("a", bars()), scheme("b", bars())];
+        assert_eq!(name_of(only_source_with_bars(&two)), None);
     }
 }
