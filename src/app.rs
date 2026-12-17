@@ -68,7 +68,7 @@ impl SideGlowApp {
         // Before the tray, so its menu is in the chosen language from the start.
         let (store, config) = ConfigStore::load();
         i18n::set(config.language);
-        let tray = Tray::new(icon, ctx)?;
+        let tray = Tray::new(icon, wake_root(ctx))?;
         // Starting SideGlow again opens the settings, like a click on the tray icon.
         let show_settings = tray.command_sender();
         let wake = wake_root(ctx);
@@ -76,10 +76,12 @@ impl SideGlowApp {
             let _ = show_settings.send(TrayCommand::ShowSettings);
             wake();
         });
-        // Root only, not the window of the zone as well: for a window that doesn't exist (yet,
-        // or any more) egui makes an empty viewport, and eframe then creates it with the wrong
-        // builder and recreates it, which drops the surfaces of every window (the settings
-        // window flashed white). Root's pass redraws the glow windows anyway.
+        // The glow and zone-preview windows are immediate viewports (see `GlowWindow::show`),
+        // which egui redraws only in root's own pass, so new colors wake root, even when the
+        // settings window isn't shown. Root only, not the window of the zone as well: for a
+        // window that doesn't exist (yet, or any more) egui makes an empty viewport, and
+        // eframe then creates it with the wrong builder and recreates it, which drops the
+        // surfaces of every window (the settings window flashed white).
         let bus = Arc::new(ColorBus::new(wake_root(ctx)));
         let monitors = display::enumerate_monitors();
         log::info!("monitors: {}", describe(&monitors));

@@ -10,10 +10,7 @@ const CHANGE_EPSILON: f32 = 1.0 / 2048.0;
 
 /// Latest captured colors per output. Capture threads publish, glow windows read.
 ///
-/// `wake` asks for a pass of the UI. The glow and zone-preview windows are immediate
-/// viewports (see `GlowWindow::show`), which egui only redraws as part of the root
-/// viewport's own pass, so the app makes it wake root, not the specific window, even when
-/// the settings UI isn't shown.
+/// `wake` asks the UI for a pass that redraws every glow window.
 pub struct ColorBus {
     wake: Box<dyn Fn() + Send + Sync>,
     slots: Mutex<HashMap<ZoneKey, Arc<[Rgb]>>>,

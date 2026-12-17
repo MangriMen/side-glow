@@ -1,7 +1,7 @@
 use crate::i18n::{Key, tr};
 use anyhow::{Context as _, Result};
-use eframe::egui::{self, ViewportId};
 use std::cell::Cell;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -41,9 +41,9 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// Tray events are forwarded to a channel and wake up the (possibly hidden, idle)
-    /// root viewport, which is the only place they are processed.
-    pub fn new(icon: tray_icon::Icon, ctx: &egui::Context) -> Result<Self> {
+    /// Tray events are forwarded to a channel and `wake` the (possibly hidden, idle) UI,
+    /// which is the only place they are processed.
+    pub fn new(icon: tray_icon::Icon, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
         let settings_item = MenuItem::with_id(SETTINGS_ID, tr(Key::TraySettings), true, None);
         let pause_item = CheckMenuItem::with_id(PAUSE_ID, tr(Key::TrayPause), true, false, None);
         let quit_item = MenuItem::with_id(QUIT_ID, tr(Key::TrayQuit), true, None);
@@ -72,7 +72,8 @@ impl Tray {
         let (sender, commands) = mpsc::channel();
         let menu_sender = sender.clone();
         let icon_sender = sender.clone();
-        let menu_ctx = ctx.clone();
+        let icon_wake = Arc::new(wake);
+        let menu_wake = Arc::clone(&icon_wake);
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
             let command = match event.id.as_ref() {
                 SETTINGS_ID => TrayCommand::ShowSettings,
@@ -91,10 +92,9 @@ impl Tray {
                 _ => return,
             };
             let _ = menu_sender.send(command);
-            menu_ctx.request_repaint_of(ViewportId::ROOT);
+            menu_wake();
         }));
 
-        let icon_ctx = ctx.clone();
         TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
@@ -103,7 +103,7 @@ impl Tray {
             } = event
             {
                 let _ = icon_sender.send(TrayCommand::ShowSettings);
-                icon_ctx.request_repaint_of(ViewportId::ROOT);
+                icon_wake();
             }
         }));
 
