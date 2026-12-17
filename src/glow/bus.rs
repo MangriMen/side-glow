@@ -1,7 +1,6 @@
 use super::{Rgb, SourceId, ZoneKey};
 use crate::config::BlackBarsConfig;
 use crate::display::layout::{Insets, source_insets};
-use eframe::egui::{self, ViewportId};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -11,11 +10,12 @@ const CHANGE_EPSILON: f32 = 1.0 / 2048.0;
 
 /// Latest captured colors per output. Capture threads publish, glow windows read.
 ///
-/// Glow and zone-preview windows are immediate viewports (see `ui::overlay`), which egui
-/// only redraws as part of the root viewport's own pass — so every publish wakes root, not
-/// just the specific window, even when the settings UI isn't shown.
+/// `wake` asks for a pass of the UI. The glow and zone-preview windows are immediate
+/// viewports (see `GlowWindow::show`), which egui only redraws as part of the root
+/// viewport's own pass, so the app makes it wake root, not the specific window, even when
+/// the settings UI isn't shown.
 pub struct ColorBus {
-    ctx: egui::Context,
+    wake: Box<dyn Fn() + Send + Sync>,
     slots: Mutex<HashMap<ZoneKey, Arc<[Rgb]>>>,
     bars: Mutex<HashMap<SourceId, SourceBars>>,
     /// Sources whose bars glow window exists: only the colors of these wake the UI.
@@ -30,20 +30,21 @@ pub struct SourceBars {
 }
 
 impl ColorBus {
-    pub fn new(ctx: egui::Context) -> Self {
+    /// `wake` is called from the capture threads and must not block.
+    pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
-            ctx,
+            wake: Box::new(wake),
             slots: Mutex::default(),
             bars: Mutex::default(),
             bars_readers: Mutex::default(),
         }
     }
 
-    /// Publishes the bars used for the source monitor `source`; wakes root only when they
+    /// Publishes the bars used for the source monitor `source`; wakes the UI only when they
     /// changed, so the zone previews and the bars glow can follow them.
     pub fn publish_bars(&self, source: SourceId, bars: SourceBars) {
         if self.bars.lock().insert(source, bars) != Some(bars) {
-            self.ctx.request_repaint_of(ViewportId::ROOT);
+            self.wake();
         }
     }
 
@@ -99,16 +100,12 @@ impl ColorBus {
         {
             return;
         }
-        // Not `request_repaint_of(glow_viewport_id(key))` as well: for a window that doesn't
-        // exist (yet, or any more) egui makes an empty viewport, and eframe then creates it
-        // with the wrong builder and recreates it, which drops the surfaces of every window
-        // (the settings window flashed white). Root's pass redraws the glow windows anyway.
-        self.ctx.request_repaint_of(ViewportId::ROOT);
+        self.wake();
     }
 
-    /// Wakes the root viewport without new colors, e.g. when a capture ended on its own.
+    /// Wakes the UI without new colors, e.g. when a capture ended on its own.
     pub fn wake(&self) {
-        self.ctx.request_repaint_of(ViewportId::ROOT);
+        (self.wake)();
     }
 
     /// `None` until the first frame after the zone was added; a still screen sends none.
@@ -134,10 +131,11 @@ fn nearly_equal(a: &[Rgb], b: &[Rgb]) -> bool {
 mod tests {
     use super::*;
     use crate::config::{Edge, OutputKey};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn publishes_changes_and_ignores_noise() {
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         let key = ZoneKey::Output(OutputKey(7));
         assert!(bus.latest(key).is_none());
 
@@ -158,7 +156,7 @@ mod tests {
 
     #[test]
     fn bars_are_kept_per_source_and_dropped_with_it() {
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         let (one, two) = (SourceId::test(1), SourceId::test(2));
         assert!(bus.bars(one).is_none());
         let bars = SourceBars {
@@ -179,16 +177,19 @@ mod tests {
         assert!(bus.bars(one).is_none() && bus.bars(two).is_some());
     }
 
-    #[test]
-    fn colors_of_the_bars_wake_the_ui_only_for_a_source_with_a_window() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let ctx = egui::Context::default();
+    /// A bus that counts its wake-ups.
+    fn counting_bus() -> (ColorBus, Arc<AtomicUsize>) {
         let wakes = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&wakes);
-        ctx.set_request_repaint_callback(move |_| {
+        let bus = ColorBus::new(move || {
             counter.fetch_add(1, Ordering::Relaxed);
         });
-        let bus = ColorBus::new(ctx);
+        (bus, wakes)
+    }
+
+    #[test]
+    fn colors_of_the_bars_wake_the_ui_only_for_a_source_with_a_window() {
+        let (bus, wakes) = counting_bus();
         let (shown, hidden) = (SourceId::test(1), SourceId::test(2));
         bus.set_bars_readers([shown]);
 
@@ -203,21 +204,29 @@ mod tests {
 
     #[test]
     fn the_colors_of_an_output_always_wake_the_ui() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let ctx = egui::Context::default();
-        let wakes = Arc::new(AtomicUsize::new(0));
-        let counter = Arc::clone(&wakes);
-        ctx.set_request_repaint_callback(move |_| {
-            counter.fetch_add(1, Ordering::Relaxed);
-        });
-        let bus = ColorBus::new(ctx);
+        let (bus, wakes) = counting_bus();
+        bus.publish(ZoneKey::Output(OutputKey(3)), vec![[0.5; 3]]);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        // Noise is not a change and wakes nothing.
         bus.publish(ZoneKey::Output(OutputKey(3)), vec![[0.5; 3]]);
         assert_eq!(wakes.load(Ordering::Relaxed), 1);
     }
 
     #[test]
+    fn changed_bars_wake_the_ui_once() {
+        let (bus, wakes) = counting_bus();
+        let bars = SourceBars {
+            insets: Insets::symmetric(100, 0),
+            frame: (1920, 1080),
+        };
+        bus.publish_bars(SourceId::test(1), bars);
+        bus.publish_bars(SourceId::test(1), bars);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
     fn retain_drops_removed_outputs() {
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         let output = |n| ZoneKey::Output(OutputKey(n));
         bus.publish(output(1), vec![[1.0; 3]]);
         bus.publish(output(2), vec![[1.0; 3]]);
@@ -228,7 +237,7 @@ mod tests {
 
     #[test]
     fn keys_of_outputs_and_bars_never_collide() {
-        let bus = ColorBus::new(egui::Context::default());
+        let bus = ColorBus::new(|| {});
         let output = ZoneKey::Output(OutputKey(1));
         let source = SourceId::test(1);
         let left = ZoneKey::Bars(source, Edge::Left);

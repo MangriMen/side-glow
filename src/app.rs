@@ -5,13 +5,12 @@ use crate::config::{Config, MonitorId, OutputKey};
 use crate::display::layout::{self, ResolvedOutput};
 use crate::display::{self, MonitorInfo};
 use crate::glow::bus::ColorBus;
-use crate::glow::{SourceId, ZoneKey, glow_viewport_id};
+use crate::glow::{SourceId, ZoneKey};
 use crate::i18n::{self, Language};
 use crate::instance::Primary;
 use crate::ui::bars_glow::BarsGlows;
 use crate::ui::glow_window::{GlowSpec, GlowWindow};
 use crate::ui::hover::HoverWatcher;
-use crate::ui::overlay::{OverlayKind, set_hide_from_capture};
 use crate::ui::settings::{self, SettingsAction, SettingsView};
 use crate::ui::tray::{Tray, TrayCommand};
 use crate::ui::zone_preview::{PreviewSpec, ZonePreview};
@@ -74,18 +73,19 @@ impl SideGlowApp {
         let tray = Tray::new(icon, ctx)?;
         // Starting SideGlow again opens the settings, like a click on the tray icon.
         let show_settings = tray.command_sender();
-        let wake = ctx.clone();
+        let wake = wake_root(ctx);
         instance.listen(move || {
             let _ = show_settings.send(TrayCommand::ShowSettings);
-            wake.request_repaint_of(ViewportId::ROOT);
+            wake();
         });
-        let bus = Arc::new(ColorBus::new(ctx.clone()));
+        // Root only, not the window of the zone as well: for a window that doesn't exist (yet,
+        // or any more) egui makes an empty viewport, and eframe then creates it with the wrong
+        // builder and recreates it, which drops the surfaces of every window (the settings
+        // window flashed white). Root's pass redraws the glow windows anyway.
+        let bus = Arc::new(ColorBus::new(wake_root(ctx)));
         let monitors = display::enumerate_monitors();
         log::info!("monitors: {}", describe(&monitors));
-        let monitor_wake = ctx.clone();
-        let monitor_watcher = display::MonitorWatcher::start(monitors.clone(), move || {
-            monitor_wake.request_repaint_of(ViewportId::ROOT);
-        });
+        let monitor_watcher = display::MonitorWatcher::start(monitors.clone(), wake_root(ctx));
 
         Ok(Self {
             config,
@@ -97,10 +97,7 @@ impl SideGlowApp {
             capture: CaptureService::new(bus.clone()),
             bus,
             glows: HashMap::new(),
-            hover: HoverWatcher::new({
-                let ctx = ctx.clone();
-                move || ctx.request_repaint_of(ViewportId::ROOT)
-            }),
+            hover: HoverWatcher::new(wake_root(ctx)),
             bars_glows: BarsGlows::default(),
             previews: HashMap::new(),
             tray,
@@ -255,26 +252,11 @@ impl SideGlowApp {
         self.bus
             .retain_bars(|source| active_sources.contains(&source) || bars_ids.contains(&source));
 
-        // Overlays apply the setting in their own pass, so they need waking when it changes.
-        if set_hide_from_capture(OverlayKind::Glow, self.config.hide_from_capture) {
-            for &key in self.glows.keys() {
-                ctx.request_repaint_of(glow_viewport_id(key));
-            }
-        }
-        if set_hide_from_capture(
-            OverlayKind::ZonePreview,
-            self.config.hide_preview_from_capture,
-        ) {
-            for preview in self.previews.values() {
-                preview.request_repaint(ctx);
-            }
-        }
-
         // Windows that are not shown in this pass are closed by egui.
         let mut glows = HashMap::with_capacity(active.len());
         let specs: Vec<GlowSpec> = active
             .iter()
-            .map(|o| GlowSpec::new(o, &self.config.look, self.config.capture.target_fps))
+            .map(|o| GlowSpec::new(o, &self.config))
             .collect();
         let bars_plan = self.bars_glows.plan(&self.bus, &self.config, &bars_sources);
         wake = [wake, bars_plan.wake].into_iter().flatten().min();
@@ -293,7 +275,7 @@ impl SideGlowApp {
             let window = match self.glows.remove(&key) {
                 Some(mut window) => {
                     if window.set_spec(spec) {
-                        ctx.request_repaint_of(glow_viewport_id(key));
+                        window.request_repaint(ctx);
                     }
                     window
                 }
@@ -402,6 +384,13 @@ impl eframe::App for SideGlowApp {
             self.shutdown();
         }
     }
+}
+
+/// Asks for a pass of the root viewport, which drives everything else (see `SideGlowApp`);
+/// for the threads that have news for the UI.
+fn wake_root(ctx: &egui::Context) -> impl Fn() + Send + Sync + 'static {
+    let ctx = ctx.clone();
+    move || ctx.request_repaint_of(ViewportId::ROOT)
 }
 
 fn describe(monitors: &[MonitorInfo]) -> String {
