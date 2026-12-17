@@ -1,5 +1,5 @@
 use crate::autostart;
-use crate::capture::{CaptureService, add_bars_zones, plan_sources};
+use crate::capture::{CaptureService, WgcBackend, add_bars_zones, plan_sources};
 use crate::colors::bus::ColorBus;
 use crate::colors::{SourceId, ZoneKey};
 use crate::config::store::ConfigStore;
@@ -94,7 +94,7 @@ impl SideGlowApp {
             monitor_watcher,
             layout_inputs: None,
             outputs: Vec::new(),
-            capture: CaptureService::new(bus.clone()),
+            capture: CaptureService::new(WgcBackend::new(bus.clone())),
             bus,
             glows: HashMap::new(),
             hover: HoverWatcher::new(wake_root(ctx)),
