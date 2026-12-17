@@ -398,7 +398,10 @@ impl eframe::App for SideGlowApp {
     }
 
     fn on_exit(&mut self) {
-        self.shutdown();
+        // `quit` already shut down; a second time would wait for stuck capture threads again.
+        if !self.quitting {
+            self.shutdown();
+        }
     }
 }
 

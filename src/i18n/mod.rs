@@ -41,6 +41,7 @@ keys! {
     TrayTooltipPaused => "tray_tooltip_paused",
     ErrorStart => "error_start",
     ErrorCrash => "error_crash",
+    ErrorAlreadyRunning => "error_already_running",
     LogHint => "log_hint",
     NoticeReadFailed => "notice_read_failed",
     NoticeNewerVersion => "notice_newer_version",

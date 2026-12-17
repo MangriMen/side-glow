@@ -11,6 +11,7 @@ tray_tooltip_paused = "SideGlow (paused)"
 
 error_start = "SideGlow could not start.\n\n{error}\n\nIf this is a graphics error, update your GPU driver.{log_hint}"
 error_crash = "SideGlow crashed.\n\n{error}{log_hint}"
+error_already_running = "SideGlow is already running, but it could not be asked to open its settings.\n\n{error}\n\nIt may have been started as administrator. Open the settings from its tray icon, or quit it there and start SideGlow again."
 log_hint = "\n\nLog: {path}"
 
 notice_read_failed = "Could not read the config file ({error}). Changes will not be saved."
