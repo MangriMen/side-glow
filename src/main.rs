@@ -47,7 +47,7 @@ fn main() {
     }
 }
 
-/// `--config <path>` or the `SIDEGLOW_CONFIG` variable.
+/// `--config <path>` (or `--config=<path>`), else the `SIDEGLOW_CONFIG` variable.
 fn config_override() -> Option<std::path::PathBuf> {
     config_override_from(
         std::env::args_os().skip(1),
@@ -56,17 +56,27 @@ fn config_override() -> Option<std::path::PathBuf> {
 }
 
 /// The pure part of `config_override`: `args` without the program name, `env` the variable.
+/// Only the first `--config` counts; without a path it is as if it weren't given.
 fn config_override_from(
     args: impl IntoIterator<Item = std::ffi::OsString>,
     env: Option<std::ffi::OsString>,
 ) -> Option<std::path::PathBuf> {
     let mut args = args.into_iter();
+    let mut flag = None;
     while let Some(arg) = args.next() {
         if arg == "--config" {
-            return args.next().map(Into::into);
+            flag = args.next();
+            break;
+        }
+        if let Some(path) = arg.to_str().and_then(|a| a.strip_prefix("--config=")) {
+            flag = Some(path.into());
+            break;
         }
     }
-    env.filter(|path| !path.is_empty()).map(Into::into)
+    flag.into_iter()
+        .chain(env)
+        .find(|path| !path.is_empty())
+        .map(Into::into)
 }
 
 fn run(instance: instance::Primary) -> eframe::Result<()> {
@@ -108,7 +118,7 @@ mod tests {
 
     #[test]
     fn the_config_path_comes_from_the_flag_then_the_env_var() {
-        let cases: [(&[&str], Option<&str>, Option<&str>); 9] = [
+        let cases: &[(&[&str], Option<&str>, Option<&str>)] = &[
             (&["--config", "a.toml"], None, Some("a.toml")),
             // The flag wins over the variable, and the first flag wins.
             (&["--config", "a.toml"], Some("env.toml"), Some("a.toml")),
@@ -121,10 +131,16 @@ mod tests {
             (&["--verbose", "x"], None, None),
             (&[], Some("env.toml"), Some("env.toml")),
             (&[], Some(""), None),
-            // Current behavior: a trailing `--config` gives nothing, not the variable.
-            (&["--config"], Some("env.toml"), None),
-            // `--config=path` is not recognized.
-            (&["--config=a.toml"], Some("env.toml"), Some("env.toml")),
+            // A `--config` without a path falls back to the variable.
+            (&["--config"], Some("env.toml"), Some("env.toml")),
+            (&["--config", ""], Some("env.toml"), Some("env.toml")),
+            (&["--config"], None, None),
+            (&["--config=a.toml"], Some("env.toml"), Some("a.toml")),
+            (
+                &["--config=", "--config", "b"],
+                Some("env.toml"),
+                Some("env.toml"),
+            ),
         ];
         for (args, env, expected) in cases {
             let found =

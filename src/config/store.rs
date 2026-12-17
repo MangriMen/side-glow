@@ -288,6 +288,8 @@ mod tests {
 
     /// Files written by each config version (`.gitattributes` keeps them LF), and what the
     /// current version saves after loading them: a current file comes back byte for byte.
+    /// Version 1 never shipped (v0.1.0 already writes version 2), so its `glow_depth` and
+    /// `falloff`, whose model was replaced by `glow_spread`, are dropped without a migration.
     const GOLDEN: [(u32, &str, &str); 3] = [
         (
             1,
