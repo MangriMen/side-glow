@@ -869,6 +869,108 @@ mod tests {
         resolve(&config, &monitors).remove(0)
     }
 
+    fn transpose_rect(rect: PxRect) -> PxRect {
+        PxRect {
+            left: rect.top,
+            top: rect.left,
+            right: rect.bottom,
+            bottom: rect.right,
+        }
+    }
+
+    fn transpose_edge(edge: Edge) -> Edge {
+        match edge {
+            Edge::Left => Edge::Top,
+            Edge::Top => Edge::Left,
+            Edge::Right => Edge::Bottom,
+            Edge::Bottom => Edge::Right,
+        }
+    }
+
+    fn transpose_insets(insets: Insets) -> Insets {
+        Insets {
+            top: insets.left,
+            bottom: insets.right,
+            left: insets.top,
+            right: insets.bottom,
+        }
+    }
+
+    fn zone_case(
+        rect: PxRect,
+        edge: Edge,
+        mapping: SegmentMapping,
+        source: (f32, f32),
+        depth: u32,
+    ) -> ResolvedOutput {
+        let mut output = zone_output(mapping, BlackBarsConfig::default());
+        output.source.rect = rect;
+        output.config.source_edge = edge;
+        output.segments.source = source;
+        output.zone_depth_px = depth;
+        output
+    }
+
+    #[test]
+    fn zone_rect_is_symmetric_across_the_diagonal() {
+        let rect = PxRect::new(-1920, 200, 1920, 1080);
+        let all_insets = [
+            Insets::default(),
+            Insets::symmetric(140, 0),
+            Insets::symmetric(0, 256),
+            Insets {
+                top: 100,
+                bottom: 50,
+                left: 200,
+                right: 300,
+            },
+        ];
+        let sources = [(0.0, 1.0), (0.25, 0.75), (0.0, 0.75)];
+        for edge in Edge::ALL {
+            for mapping in [SegmentMapping::Stretch, SegmentMapping::Aligned] {
+                for insets in all_insets {
+                    for source in sources {
+                        let output = zone_case(rect, edge, mapping, source, 100);
+                        let flipped = zone_case(
+                            transpose_rect(rect),
+                            transpose_edge(edge),
+                            mapping,
+                            source,
+                            100,
+                        );
+                        assert_eq!(
+                            zone_rect(&flipped, transpose_insets(insets)),
+                            transpose_rect(zone_rect(&output, insets)),
+                            "{edge:?} {mapping:?} {insets:?} {source:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zone_rect_per_edge() {
+        // Content: x 200..1620, y 100..1030 of the 1920x1080 monitor at (-1920, 200).
+        let rect = PxRect::new(-1920, 200, 1920, 1080);
+        let insets = Insets {
+            top: 100,
+            bottom: 50,
+            left: 200,
+            right: 300,
+        };
+        let expected = [
+            (Edge::Left, PxRect::new(-1720, 300, 100, 930)),
+            (Edge::Right, PxRect::new(-400, 300, 100, 930)),
+            (Edge::Top, PxRect::new(-1720, 300, 1420, 100)),
+            (Edge::Bottom, PxRect::new(-1720, 1130, 1420, 100)),
+        ];
+        for (edge, want) in expected {
+            let output = zone_case(rect, edge, SegmentMapping::Stretch, (0.0, 1.0), 100);
+            assert_eq!(zone_rect(&output, insets), want, "{edge:?}");
+        }
+    }
+
     fn area(rect: PxRect) -> i64 {
         i64::from(rect.width()) * i64::from(rect.height())
     }

@@ -286,6 +286,53 @@ mod tests {
         parse_with_version(text).map(|(config, _)| config)
     }
 
+    /// Files written by each config version (`.gitattributes` keeps them LF), and what the
+    /// current version saves after loading them: a current file comes back byte for byte.
+    /// Version 1 never shipped (v0.1.0 already writes version 2), so its `glow_depth` and
+    /// `falloff`, whose model was replaced by `glow_spread`, are dropped without a migration.
+    const GOLDEN: [(u32, &str, &str); 3] = [
+        (
+            1,
+            include_str!("testdata/v1.toml"),
+            include_str!("testdata/v1.expected.toml"),
+        ),
+        (
+            2,
+            include_str!("testdata/v2.toml"),
+            include_str!("testdata/v2.expected.toml"),
+        ),
+        (
+            3,
+            include_str!("testdata/v3.toml"),
+            include_str!("testdata/v3.toml"),
+        ),
+    ];
+
+    #[test]
+    fn files_of_every_version_load_as_today() {
+        for (declared, text, expected) in GOLDEN {
+            let (config, version) = parse_with_version(text).unwrap();
+            assert_eq!(version, declared);
+            assert_eq!(
+                toml::to_string_pretty(&config).unwrap(),
+                expected,
+                "version {declared}"
+            );
+        }
+    }
+
+    #[test]
+    fn migrated_files_save_unchanged() {
+        for (declared, _, expected) in GOLDEN {
+            let config = parse(expected).unwrap();
+            assert_eq!(
+                toml::to_string_pretty(&config).unwrap(),
+                expected,
+                "version {declared}"
+            );
+        }
+    }
+
     /// An empty directory unique to the test.
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("sideglow-{name}-{}", std::process::id()));

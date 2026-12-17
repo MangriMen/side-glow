@@ -305,37 +305,69 @@ pub fn tr(key: Key) -> &'static str {
     en[index].unwrap_or_else(|| key.name())
 }
 
-/// `tr` with `{name}` replaced by the given values. A name that isn't given stays as it is.
+/// `tr` with `{name}` replaced by the given values.
 pub fn tr_args(key: Key, args: &[(&str, &dyn Display)]) -> String {
     let template = tr(key);
     // A renamed placeholder or a forgotten argument would show up as a literal `{name}`.
     debug_assert!(
         args.iter()
-            .all(|(name, _)| template.contains(&format!("{{{name}}}"))),
+            .all(|(name, _)| pieces(template).any(|piece| piece == Piece::Name(name))),
         "{} does not use all of its arguments",
         key.name()
     );
+    fill(template, args)
+}
+
+/// Replaces `{name}` in `template` in one pass, so a value is never expanded again.
+/// A name that isn't given stays as it is.
+fn fill(template: &str, args: &[(&str, &dyn Display)]) -> String {
     let mut out = String::with_capacity(template.len() + 16);
-    let mut rest = template;
-    while let Some(start) = rest.find('{') {
-        out.push_str(&rest[..start]);
-        let tail = &rest[start..];
-        match placeholder_at(tail) {
-            Some(name) => {
-                match args.iter().find(|(n, _)| *n == name) {
-                    Some((_, value)) => out.push_str(&value.to_string()),
-                    None => out.push_str(&tail[..name.len() + 2]),
+    for piece in pieces(template) {
+        match piece {
+            Piece::Text(text) => out.push_str(text),
+            Piece::Name(name) => match args.iter().find(|(n, _)| *n == name) {
+                Some((_, value)) => out.push_str(&value.to_string()),
+                None => {
+                    out.push('{');
+                    out.push_str(name);
+                    out.push('}');
                 }
-                rest = &tail[name.len() + 2..];
-            }
-            None => {
-                out.push('{');
-                rest = &tail[1..];
-            }
+            },
         }
     }
-    out.push_str(rest);
     out
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Piece<'a> {
+    Text(&'a str),
+    Name(&'a str),
+}
+
+/// `template` as text and `{name}` placeholders. `{{` and `}}` are a literal brace, as in
+/// `format!`; any other brace that doesn't open a placeholder is kept as text.
+fn pieces(template: &str) -> impl Iterator<Item = Piece<'_>> {
+    let mut rest = template;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let (piece, len) = if let Some(name) = placeholder_at(rest) {
+            (Piece::Name(name), name.len() + 2)
+        } else if rest.starts_with("{{") || rest.starts_with("}}") {
+            (Piece::Text(&rest[..1]), 2)
+        } else {
+            // Up to the next brace; a brace that starts `rest` is a lone one (ASCII, 1 byte).
+            let len = match rest.find(['{', '}']) {
+                Some(0) => 1,
+                Some(at) => at,
+                None => rest.len(),
+            };
+            (Piece::Text(&rest[..len]), len)
+        };
+        rest = &rest[len..];
+        Some(piece)
+    })
 }
 
 /// `{name}` at the start of `text` (name: lowercase letters and `_`), the name only.
@@ -404,19 +436,12 @@ mod tests {
     }
 
     fn placeholders(text: &str) -> BTreeSet<&str> {
-        let mut found = BTreeSet::new();
-        let mut rest = text;
-        while let Some(start) = rest.find('{') {
-            rest = &rest[start..];
-            match placeholder_at(rest) {
-                Some(name) => {
-                    found.insert(name);
-                    rest = &rest[name.len() + 2..];
-                }
-                None => rest = &rest[1..],
-            }
-        }
-        found
+        pieces(text)
+            .filter_map(|piece| match piece {
+                Piece::Name(name) => Some(name),
+                Piece::Text(_) => None,
+            })
+            .collect()
     }
 
     #[test]
@@ -466,6 +491,37 @@ mod tests {
         assert!(text.contains("{error}"));
         // A name that isn't given stays as written.
         assert!(tr_args(Key::NoticeNewerVersion, &[]).contains("{version}"));
+    }
+
+    #[test]
+    fn fill_replaces_only_given_names_and_keeps_other_braces() {
+        let args: &[(&str, &dyn Display)] = &[("a", &1), ("b", &"x"), ("name", &"сбой")];
+        for (template, expected) in [
+            ("{a} and {a}", "1 and 1"),
+            ("{a} {unknown} {b}", "1 {unknown} x"),
+            ("Ошибка: {name}!", "Ошибка: сбой!"),
+            // Only lowercase ASCII and `_` make a name; a brace that opens none stays.
+            ("a {", "a {"),
+            ("a {name", "a {name"),
+            ("a }", "a }"),
+            ("{}", "{}"),
+            ("{Name}", "{Name}"),
+            ("{a b}", "{a b}"),
+            ("{a1}", "{a1}"),
+            ("{a{b}", "{ax"),
+            ("Ошибка {", "Ошибка {"),
+            // Doubled braces are a literal brace, as in `format!`.
+            ("{{a}}", "{a}"),
+            ("{{{a}}}", "{1}"),
+            ("{{}} и {{", "{} и {"),
+        ] {
+            assert_eq!(fill(template, args), expected, "{template}");
+        }
+    }
+
+    #[test]
+    fn an_escaped_name_is_not_a_placeholder() {
+        assert_eq!(placeholders("{{a}} {b}"), BTreeSet::from(["b"]));
     }
 
     #[test]

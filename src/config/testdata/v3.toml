@@ -1,0 +1,88 @@
+version = 3
+auto_layout = false
+show_zone_preview = true
+hide_from_capture = false
+hide_preview_from_capture = false
+language = "ru"
+
+[capture]
+target_fps = 60
+sample_stride = 8
+segments = 12
+zone_depth_px = 200
+
+[capture.black_bars]
+mode = "Manual"
+threshold = 30
+min_size_pct = 2.5
+
+[capture.black_bars.manual]
+top = 12.5
+bottom = 12.5
+left = 3.0
+right = 4.0
+
+[look]
+brightness = 1.25
+saturation = 0.8
+smoothing_ms = 220.0
+glow_spread = 0.15
+opacity = 0.9
+black_transparent = false
+backing = "Dedicated"
+fade_on_hover = true
+fade_ms = 400.0
+
+[[sources]]
+device_path = '\\?\DISPLAY#AAA0001#1&1&UID1#{00000000-0000-0000-0000-000000000000}'
+device_name = '\\.\DISPLAY1'
+name = "Main"
+
+[bars_glow]
+enabled = true
+opacity = 0.6
+fade_on_hover = false
+cutout_enabled = true
+
+[bars_glow.cutout]
+x0 = 10.0
+y0 = 70.0
+x1 = 90.0
+y1 = 95.0
+
+[[outputs]]
+enabled = true
+source_edge = "Left"
+mapping = "Aligned"
+mode = "Overlay"
+fade_on_hover = true
+segments = 16
+zone_depth_px = 150
+opacity = 0.7
+glow_spread = 0.2
+brightness = 1.5
+
+[outputs.source]
+device_path = '\\?\DISPLAY#AAA0001#1&1&UID1#{00000000-0000-0000-0000-000000000000}'
+device_name = '\\.\DISPLAY1'
+name = "Main"
+
+[outputs.target]
+device_path = '\\?\DISPLAY#AAA0002#1&1&UID2#{00000000-0000-0000-0000-000000000000}'
+device_name = '\\.\DISPLAY2'
+name = "Left"
+
+[[outputs]]
+enabled = false
+source_edge = "Top"
+mapping = "Stretch"
+
+[outputs.source]
+device_path = '\\?\DISPLAY#AAA0001#1&1&UID1#{00000000-0000-0000-0000-000000000000}'
+device_name = '\\.\DISPLAY1'
+name = "Main"
+
+[outputs.target]
+device_path = '\\?\DISPLAY#AAA0003#1&1&UID3#{00000000-0000-0000-0000-000000000000}'
+device_name = '\\.\DISPLAY3'
+name = "Right"

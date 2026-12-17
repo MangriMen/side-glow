@@ -1,0 +1,49 @@
+version = 2
+auto_layout = true
+sources = []
+show_zone_preview = false
+
+[capture]
+target_fps = 30
+sample_stride = 4
+segments = 4
+zone_depth_px = 120
+
+[look]
+brightness = 1.0
+saturation = 1.0
+smoothing_ms = 150.0
+glow_spread = 0.08
+opacity = 1.0
+
+[[outputs]]
+enabled = true
+source_edge = "Left"
+mapping = "Stretch"
+mode = "Overlay"
+
+[outputs.source]
+device_path = '\\?\DISPLAY#AAA0001#1&1&UID1#{00000000-0000-0000-0000-000000000000}'
+device_name = '\\.\DISPLAY1'
+name = "Main"
+
+[outputs.target]
+device_path = '\\?\DISPLAY#BBB0002#1&1&UID2#{00000000-0000-0000-0000-000000000000}'
+device_name = '\\.\DISPLAY2'
+name = "Left"
+
+[[outputs]]
+enabled = true
+source_edge = "Right"
+mapping = "Stretch"
+mode = "Overlay"
+
+[outputs.source]
+device_path = '\\?\DISPLAY#AAA0001#1&1&UID1#{00000000-0000-0000-0000-000000000000}'
+device_name = '\\.\DISPLAY1'
+name = "Main"
+
+[outputs.target]
+device_path = '\\?\DISPLAY#CCC0003#1&1&UID3#{00000000-0000-0000-0000-000000000000}'
+device_name = '\\.\DISPLAY3'
+name = "Right"

@@ -59,7 +59,11 @@ pub fn refresh_path() {
 /// The exe path in quotes, so a path with spaces is not split.
 fn command_for_current_exe() -> Result<String> {
     let exe = std::env::current_exe().context("finding the exe path")?;
-    Ok(format!("\"{}\"", exe.display()))
+    Ok(quoted_command(&exe))
+}
+
+fn quoted_command(exe: &std::path::Path) -> String {
+    format!("\"{}\"", exe.display())
 }
 
 fn write_command(command: &str) -> Result<()> {
@@ -114,8 +118,13 @@ fn read_command() -> Option<String> {
     if status != ERROR_SUCCESS {
         return None;
     }
+    Some(until_nul(&buffer))
+}
+
+/// The text up to the first NUL, or the whole buffer if there is none.
+fn until_nul(buffer: &[u16]) -> String {
     let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
-    Some(String::from_utf16_lossy(&buffer[..len]))
+    String::from_utf16_lossy(&buffer[..len])
 }
 
 /// Task Manager writes 12 bytes whose first byte is even (2, 6) for enabled and odd (3)
@@ -135,5 +144,47 @@ fn disabled_in_task_manager() -> bool {
             Some(&mut bytes),
         )
     };
-    status == ERROR_SUCCESS && bytes > 0 && data[0] & 1 == 1
+    status == ERROR_SUCCESS && disabled_by_approved_flag(&data[..(bytes as usize).min(data.len())])
+}
+
+/// An odd first byte means "disabled"; no data means nothing was switched off.
+fn disabled_by_approved_flag(data: &[u8]) -> bool {
+    data.first().is_some_and(|first| first & 1 == 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn the_command_is_the_whole_path_in_quotes() {
+        for path in [
+            r"C:\Program Files\Side Glow\sideglow.exe",
+            r"C:\Программы\SideGlow\sideglow.exe",
+        ] {
+            assert_eq!(quoted_command(Path::new(path)), format!("\"{path}\""));
+        }
+    }
+
+    #[test]
+    fn an_odd_first_byte_means_disabled_in_task_manager() {
+        // Task Manager writes 12 bytes: the flag, then a timestamp.
+        let mut data = [0u8; 12];
+        for (first, disabled) in [(2, false), (6, false), (3, true)] {
+            data[0] = first;
+            assert_eq!(disabled_by_approved_flag(&data), disabled, "{first}");
+        }
+        assert!(!disabled_by_approved_flag(&[]));
+    }
+
+    #[test]
+    fn registry_text_ends_at_the_first_nul() {
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        assert_eq!(until_nul(&wide("cmd\0")), "cmd");
+        assert_eq!(until_nul(&wide("ab\0cd")), "ab");
+        assert_eq!(until_nul(&wide("cmd")), "cmd");
+        assert_eq!(until_nul(&[]), "");
+        assert_eq!(until_nul(&[0]), "");
+    }
 }
