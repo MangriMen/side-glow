@@ -1,6 +1,9 @@
 //! The list of outputs and the editor of a single output.
 
-use super::widgets::{combo, monitor_combo, override_slider};
+use super::widgets::{
+    backing_label, combo, edge_label, mapping_label, monitor_combo, on_off_label, override_slider,
+    use_global_label,
+};
 use super::{SettingsAction, help};
 use crate::config::{
     BRIGHTNESS_RANGE, CaptureConfig, Config, Edge, GLOW_SPREAD_RANGE, GlowMode, LookConfig,
@@ -8,6 +11,7 @@ use crate::config::{
 };
 use crate::display::MonitorInfo;
 use crate::display::layout::{is_duplicate, new_manual_output};
+use crate::i18n::{Key, tr, tr_args};
 use eframe::egui;
 
 pub fn outputs_section(
@@ -27,7 +31,7 @@ pub fn outputs_section(
     let mut remove = None;
 
     if outputs.is_empty() {
-        ui.label("No outputs. Connect a monitor next to a captured one, or add one manually.");
+        ui.label(tr(Key::NoOutputs));
     }
 
     let duplicates: Vec<bool> = (0..outputs.len())
@@ -37,17 +41,19 @@ pub fn outputs_section(
         let connected = [&output.source, &output.target]
             .iter()
             .all(|id| monitors.iter().any(|m| m.id.matches(id)));
-        let mut title = format!(
-            "{}: {} edge of {}",
-            output.target.display_name(),
-            output.source_edge.label(),
-            output.source.display_name(),
+        let mut title = tr_args(
+            Key::OutputTitle,
+            &[
+                ("target", &output.target.display_name()),
+                ("edge", &edge_label(output.source_edge)),
+                ("source", &output.source.display_name()),
+            ],
         );
         if !connected {
-            title.push_str(" (disconnected)");
+            title.push_str(tr(Key::Disconnected));
         }
         if duplicates[index] {
-            title.push_str(" (duplicate, ignored)");
+            title.push_str(tr(Key::Duplicate));
         }
 
         ui.horizontal(|ui| {
@@ -63,9 +69,9 @@ pub fn outputs_section(
                     // layout too, otherwise it would stay in the list for good.
                     if manual || !connected {
                         let (label, hint) = if connected {
-                            ("Remove", help::REMOVE)
+                            (tr(Key::Remove), help::REMOVE)
                         } else {
-                            ("Forget", help::FORGET)
+                            (tr(Key::Forget), help::FORGET)
                         };
                         if ui.button(label).on_hover_text(hint).clicked() {
                             remove = Some(index);
@@ -85,14 +91,14 @@ pub fn outputs_section(
         ui.horizontal(|ui| {
             let free = new_manual_output(monitors, outputs);
             let add = ui
-                .add_enabled(free.is_some(), egui::Button::new("Add output"))
+                .add_enabled(free.is_some(), egui::Button::new(tr(Key::AddOutput)))
                 .on_hover_text(help::ADD)
                 .on_disabled_hover_text(help::ADD_NONE);
             if let (true, Some(output)) = (add.clicked(), free) {
                 outputs.push(output);
             }
             if ui
-                .button("Detect from layout")
+                .button(tr(Key::DetectLayout))
                 .on_hover_text(help::DETECT)
                 .clicked()
             {
@@ -112,7 +118,7 @@ fn link_editor(
     monitor_combo(
         ui,
         ("source", index),
-        "Capture from",
+        tr(Key::CaptureFrom),
         help::SOURCE,
         &mut output.source,
         monitors,
@@ -120,16 +126,16 @@ fn link_editor(
     combo(
         ui,
         ("edge", index),
-        "Edge",
+        tr(Key::Edge),
         help::EDGE,
         &mut output.source_edge,
         &Edge::ALL,
-        |e| e.label(),
+        |e| edge_label(e).into(),
     );
     monitor_combo(
         ui,
         ("target", index),
-        "Glow on",
+        tr(Key::GlowOn),
         help::TARGET,
         &mut output.target,
         monitors,
@@ -147,52 +153,49 @@ fn output_editor(
     combo(
         ui,
         ("mode", index),
-        "Backing",
+        tr(Key::Backing),
         help::MODE,
         &mut output.mode,
         &[None, Some(GlowMode::Overlay), Some(GlowMode::Dedicated)],
-        |m| match (m, global) {
-            (None, GlowMode::Overlay) => "Use global (Transparent)",
-            (None, GlowMode::Dedicated) => "Use global (Black)",
-            (Some(mode), _) => mode.label(),
+        |m| match m {
+            None => use_global_label(backing_label(global)).into(),
+            Some(mode) => backing_label(mode).into(),
         },
     );
     let global_fade = look.fade_on_hover;
     combo(
         ui,
         ("fade", index),
-        "Fade on hover",
+        tr(Key::FadeOnHover),
         help::FADE_OUTPUT,
         &mut output.fade_on_hover,
         &[None, Some(true), Some(false)],
-        |f| match (f, global_fade) {
-            (None, true) => "Use global (On)",
-            (None, false) => "Use global (Off)",
-            (Some(true), _) => "On",
-            (Some(false), _) => "Off",
+        |f| match f {
+            None => use_global_label(on_off_label(global_fade)).into(),
+            Some(on) => on_off_label(on).into(),
         },
     );
     combo(
         ui,
         ("mapping", index),
-        "Mapping",
+        tr(Key::Mapping),
         help::MAPPING,
         &mut output.mapping,
         &SegmentMapping::ALL,
-        |m| m.label(),
+        |m| mapping_label(m).into(),
     );
 
-    ui.label("Overrides").on_hover_text(help::OVERRIDES);
+    ui.label(tr(Key::Overrides)).on_hover_text(help::OVERRIDES);
     override_slider(
         ui,
-        "Segments per edge",
+        tr(Key::Segments),
         &mut output.segments,
         capture.segments,
         SEGMENTS_RANGE,
     );
     override_slider(
         ui,
-        "Sampling depth",
+        tr(Key::SamplingDepth),
         &mut output.zone_depth_px,
         capture.zone_depth_px,
         ZONE_DEPTH_RANGE,
@@ -200,7 +203,7 @@ fn output_editor(
     if output.effective_mode(look) == GlowMode::Overlay {
         override_slider(
             ui,
-            "Opacity",
+            tr(Key::Opacity),
             &mut output.opacity,
             look.opacity,
             OPACITY_RANGE,
@@ -208,14 +211,14 @@ fn output_editor(
     }
     override_slider(
         ui,
-        "Glow spread",
+        tr(Key::GlowSpread),
         &mut output.glow_spread,
         look.glow_spread,
         GLOW_SPREAD_RANGE,
     );
     override_slider(
         ui,
-        "Brightness",
+        tr(Key::Brightness),
         &mut output.brightness,
         look.brightness,
         BRIGHTNESS_RANGE,
