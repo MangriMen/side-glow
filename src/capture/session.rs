@@ -360,13 +360,13 @@ mod tests {
     use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    /// One session the fake backend started, as the test sees it.
+    /// One session the fake backend started; shared by the test and the session's control.
     struct FakeSession {
         fps: u32,
         plan: Arc<Mutex<Arc<SourcePlan>>>,
         ended: Arc<OnceLock<String>>,
-        finished: Arc<AtomicBool>,
-        stopped: Arc<AtomicBool>,
+        finished: AtomicBool,
+        stopped: AtomicBool,
     }
 
     impl FakeSession {
@@ -382,25 +382,22 @@ mod tests {
         }
     }
 
-    struct FakeControl {
-        ended: Arc<OnceLock<String>>,
-        finished: Arc<AtomicBool>,
-        stopped: Arc<AtomicBool>,
-    }
+    struct FakeControl(Arc<FakeSession>);
 
     impl SessionControl for FakeControl {
         fn is_finished(&self) -> bool {
-            self.finished.load(Ordering::SeqCst)
+            self.0.finished.load(Ordering::SeqCst)
         }
 
         fn wait(self: Box<Self>) -> Result<(), String> {
-            self.ended
+            self.0
+                .ended
                 .get()
                 .map_or(Ok(()), |reason| Err(reason.clone()))
         }
 
         fn stop(self: Box<Self>) -> Result<(), String> {
-            self.stopped.store(true, Ordering::SeqCst);
+            self.0.stopped.store(true, Ordering::SeqCst);
             Ok(())
         }
     }
@@ -411,7 +408,7 @@ mod tests {
         /// Starts fail with this while it is set.
         failing: Option<String>,
         attempts: usize,
-        sessions: Vec<FakeSession>,
+        sessions: Vec<Arc<FakeSession>>,
     }
 
     #[derive(Clone, Default)]
@@ -428,21 +425,16 @@ mod tests {
             if let Some(error) = &state.failing {
                 return Err(error.clone());
             }
-            let session = FakeSession {
+            let session = Arc::new(FakeSession {
                 fps: plan.lock().target_fps,
                 plan: plan.clone(),
                 ended: ended.clone(),
-                finished: Arc::default(),
-                stopped: Arc::default(),
-            };
-            let control = Box::new(FakeControl {
-                ended: ended.clone(),
-                finished: session.finished.clone(),
-                stopped: session.stopped.clone(),
+                finished: AtomicBool::default(),
+                stopped: AtomicBool::default(),
             });
-            state.sessions.push(session);
+            state.sessions.push(session.clone());
             Ok(Started {
-                control,
+                control: Box::new(FakeControl(session)),
                 os_throttled: state.os_throttled,
             })
         }
@@ -469,13 +461,20 @@ mod tests {
 
     impl Harness {
         fn new(os_throttled: bool) -> Self {
-            let backend = FakeBackend::default();
-            backend.0.borrow_mut().os_throttled = os_throttled;
+            let backend = FakeBackend(Rc::new(RefCell::new(FakeState {
+                os_throttled,
+                ..FakeState::default()
+            })));
             Self {
                 service: CaptureService::new(backend.clone()),
                 backend,
                 start: Instant::now(),
             }
+        }
+
+        /// Makes every start fail with `error` from now on, or succeed again with `None`.
+        fn fail_starts(&self, error: Option<&str>) {
+            self.backend.0.borrow_mut().failing = error.map(str::to_owned);
         }
 
         /// Syncs at `ms` with one source at `fps`, or none; returns the wait `sync` asked
@@ -487,16 +486,16 @@ mod tests {
                 .map(|wait| wait.as_millis())
         }
 
-        fn state(&self) -> std::cell::Ref<'_, FakeState> {
-            self.backend.0.borrow()
+        fn attempts(&self) -> usize {
+            self.backend.0.borrow().attempts
         }
 
-        fn session(&self, index: usize) -> std::cell::Ref<'_, FakeSession> {
-            std::cell::Ref::map(self.state(), |s| &s.sessions[index])
+        fn session(&self, index: usize) -> Arc<FakeSession> {
+            self.backend.0.borrow().sessions[index].clone()
         }
 
         fn started(&self) -> usize {
-            self.state().sessions.len()
+            self.backend.0.borrow().sessions.len()
         }
 
         fn status(&self) -> SessionStatus {
@@ -549,17 +548,17 @@ mod tests {
     #[test]
     fn a_failing_start_is_retried_later_each_time() {
         let mut h = Harness::new(true);
-        h.backend.0.borrow_mut().failing = Some("no device".into());
+        h.fail_starts(Some("no device"));
         assert_eq!(h.sync(0, Some(30)), Some(3000));
         assert_eq!(h.status(), failed("no device"));
 
         assert_eq!(h.sync(2000, Some(30)), Some(1000));
-        assert_eq!(h.state().attempts, 1);
+        assert_eq!(h.attempts(), 1);
         assert_eq!(h.sync(3000, Some(30)), Some(6000));
         assert_eq!(h.sync(9000, Some(30)), Some(12_000));
-        assert_eq!(h.state().attempts, 3);
+        assert_eq!(h.attempts(), 3);
 
-        h.backend.0.borrow_mut().failing = None;
+        h.fail_starts(None);
         assert_eq!(h.sync(21_000, Some(30)), None);
         assert_eq!(h.status(), SessionStatus::Running);
     }
@@ -567,7 +566,7 @@ mod tests {
     #[test]
     fn the_wait_is_never_shorter_than_a_frame() {
         let mut h = Harness::new(true);
-        h.backend.0.borrow_mut().failing = Some("no device".into());
+        h.fail_starts(Some("no device"));
         h.sync(0, Some(30));
         assert_eq!(h.sync(2995, Some(30)), Some(16));
     }
@@ -642,9 +641,9 @@ mod tests {
     #[test]
     fn a_restart_for_fps_clears_the_failures() {
         let mut h = Harness::new(true);
-        h.backend.0.borrow_mut().failing = Some("no device".into());
+        h.fail_starts(Some("no device"));
         h.sync(0, Some(30));
-        h.backend.0.borrow_mut().failing = None;
+        h.fail_starts(None);
         h.sync(3000, Some(30));
         h.sync(3100, Some(60));
         h.sync(3500, Some(60));
