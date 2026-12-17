@@ -7,6 +7,7 @@ mod config;
 mod display;
 mod error_dialog;
 mod glow;
+mod i18n;
 mod instance;
 mod logging;
 mod ui;
@@ -35,12 +36,9 @@ fn main() {
 
     if let Err(err) = run(instance) {
         log::error!("failed to start: {err}");
-        let log_hint = config::store::app_dir()
-            .map(|dir| format!("\n\nLog: {}", dir.join("sideglow.log").display()))
-            .unwrap_or_default();
-        error_dialog::show(&format!(
-            "SideGlow could not start.\n\n{err}\n\n\
-             If this is a graphics error, update your GPU driver.{log_hint}"
+        error_dialog::show(&i18n::tr_args(
+            i18n::Key::ErrorStart,
+            &[("error", &err), ("log_hint", &logging::log_hint())],
         ));
         std::process::exit(1);
     }

@@ -1,0 +1,24 @@
+# Русские тексты. Ключи те же, что в en.toml (проверяет тест). `{name}` подставляет код.
+
+window_title = "Настройки SideGlow"
+
+tray_settings = "Настройки"
+tray_pause = "Пауза"
+tray_quit = "Выход"
+tray_open_config = "Открыть папку конфига"
+tray_open_log = "Открыть журнал"
+tray_tooltip_paused = "SideGlow (пауза)"
+
+error_start = "SideGlow не удалось запустить.\n\n{error}\n\nЕсли это ошибка графики, обновите драйвер видеокарты.{log_hint}"
+error_crash = "SideGlow аварийно завершился.\n\n{error}{log_hint}"
+log_hint = "\n\nЖурнал: {path}"
+
+notice_read_failed = "Не удалось прочитать файл конфига ({error}). Изменения не будут сохранены."
+notice_newer_version = "Файл конфига создан более новой версией SideGlow (версия {version}). Изменения не будут сохранены."
+notice_invalid_moved = "Файл конфига был повреждён ({message}). Используются значения по умолчанию; старый файл сохранён как {path}."
+notice_invalid_stuck = "Файл конфига повреждён ({message}), и его не удалось убрать в сторону ({error}). Изменения не будут сохранены."
+notice_save_failed = "Не удалось сохранить настройки: {error}"
+
+language = "Язык"
+language_auto = "Авто (Windows)"
+help_language = "Язык интерфейса. «Авто» берёт язык интерфейса Windows; если текстов на нём у SideGlow нет, показывается английский."

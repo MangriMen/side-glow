@@ -6,6 +6,7 @@ use crate::display::layout::{self, ResolvedOutput, source_insets};
 use crate::display::{self, MonitorInfo};
 use crate::glow::bus::ColorBus;
 use crate::glow::{SourceId, ZoneKey, glow_viewport_id};
+use crate::i18n::{self, Language};
 use crate::instance::Primary;
 use crate::ui::bars_glow::BarsGlows;
 use crate::ui::glow_window::{GlowSpec, GlowWindow};
@@ -44,6 +45,8 @@ pub struct SideGlowApp {
     bars_glows: BarsGlows,
     previews: HashMap<SourceId, ZonePreview>,
     tray: Tray,
+    /// The language the tray and the window title are worded in; `None` before the first pass.
+    shown_language: Option<Language>,
     show_settings: bool,
     /// The settings were asked for again and should come to the front.
     raise_settings: bool,
@@ -65,6 +68,9 @@ impl SideGlowApp {
         if !cfg!(debug_assertions) && !instance.is_standalone() {
             autostart::refresh_path();
         }
+        // Before the tray, so its menu is in the chosen language from the start.
+        let (store, config) = ConfigStore::load();
+        i18n::set(config.language);
         let tray = Tray::new(icon, ctx)?;
         // Starting SideGlow again opens the settings, like a click on the tray icon.
         let show_settings = tray.command_sender();
@@ -73,7 +79,6 @@ impl SideGlowApp {
             let _ = show_settings.send(TrayCommand::ShowSettings);
             wake.request_repaint_of(ViewportId::ROOT);
         });
-        let (store, config) = ConfigStore::load();
         let bus = Arc::new(ColorBus::new(ctx.clone()));
         let monitors = display::enumerate_monitors();
         log::info!("monitors: {}", describe(&monitors));
@@ -99,6 +104,7 @@ impl SideGlowApp {
             bars_glows: BarsGlows::default(),
             previews: HashMap::new(),
             tray,
+            shown_language: None,
             show_settings: false,
             raise_settings: false,
             shown_settings: None,
@@ -140,6 +146,21 @@ impl SideGlowApp {
                 self.autostart = autostart::is_enabled();
             }
         }
+    }
+
+    /// Applies a change of the interface language to what is not redrawn every frame.
+    fn update_language(&mut self, ctx: &egui::Context) {
+        let language = self.config.language;
+        if self.shown_language == Some(language) {
+            return;
+        }
+        self.shown_language = Some(language);
+        i18n::set(language);
+        self.tray.refresh_texts();
+        ctx.send_viewport_cmd(ViewportCommand::Title(
+            i18n::tr(i18n::Key::WindowTitle).to_owned(),
+        ));
+        ctx.request_repaint();
     }
 
     fn set_paused(&mut self, paused: bool) {
@@ -330,6 +351,7 @@ impl eframe::App for SideGlowApp {
         if self.quitting {
             return;
         }
+        self.update_language(ctx);
         self.update_settings_visibility(ctx);
         self.refresh_monitors();
         self.apply_layout(false);

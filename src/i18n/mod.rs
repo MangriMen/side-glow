@@ -1,0 +1,354 @@
+//! Interface text in the language the user picked (or the one of Windows).
+//!
+//! The strings live in `en.toml` (the base) and `ru.toml`, keyed by name; `Key` lists the
+//! names once, so the code can't ask for one that doesn't exist. A test checks that both
+//! files hold exactly the keys of `Key` with the same `{placeholders}`. A string missing from
+//! the chosen language falls back to English. Logs are not translated.
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fmt::Display;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+const EN: &str = include_str!("en.toml");
+const RU: &str = include_str!("ru.toml");
+
+macro_rules! keys {
+    ($($variant:ident => $name:literal,)*) => {
+        /// One interface string. The order matters: a key indexes its table.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Key { $($variant,)* }
+
+        impl Key {
+            pub const ALL: &'static [Key] = &[$(Key::$variant,)*];
+
+            /// The name used in the `.toml` files.
+            pub const fn name(self) -> &'static str {
+                match self { $(Key::$variant => $name,)* }
+            }
+        }
+    };
+}
+
+keys! {
+    WindowTitle => "window_title",
+    TraySettings => "tray_settings",
+    TrayPause => "tray_pause",
+    TrayQuit => "tray_quit",
+    TrayOpenConfig => "tray_open_config",
+    TrayOpenLog => "tray_open_log",
+    TrayTooltipPaused => "tray_tooltip_paused",
+    ErrorStart => "error_start",
+    ErrorCrash => "error_crash",
+    LogHint => "log_hint",
+    NoticeReadFailed => "notice_read_failed",
+    NoticeNewerVersion => "notice_newer_version",
+    NoticeInvalidMoved => "notice_invalid_moved",
+    NoticeInvalidStuck => "notice_invalid_stuck",
+    NoticeSaveFailed => "notice_save_failed",
+    Language => "language",
+    LanguageAuto => "language_auto",
+    HelpLanguage => "help_language",
+}
+
+/// The choice stored in the config file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    En,
+    Ru,
+    /// The display language of Windows.
+    // An unknown value (a typo, a language of a newer build) must not make the whole file
+    // invalid, which would reset every setting. `other` has to be on the last variant.
+    #[default]
+    #[serde(other)]
+    Auto,
+}
+
+impl Language {
+    /// In the order of the selector.
+    pub const ALL: [Self; 3] = [Self::Auto, Self::En, Self::Ru];
+
+    /// What the language is called in the selector: its own name, so it can be found
+    /// while the interface is in another one.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => tr(Key::LanguageAuto),
+            Self::En => "English",
+            Self::Ru => "Русский",
+        }
+    }
+
+    pub fn resolve(self) -> Lang {
+        match self {
+            Self::Auto => system_language(),
+            Self::En => Lang::En,
+            Self::Ru => Lang::Ru,
+        }
+    }
+}
+
+/// A language the texts exist in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Lang {
+    En = 1,
+    Ru = 2,
+}
+
+/// 0: not chosen yet, then the language of Windows is used.
+static CURRENT: AtomicU8 = AtomicU8::new(0);
+
+/// Switches the interface language; takes effect for the next `tr` call.
+pub fn set(language: Language) {
+    CURRENT.store(language.resolve() as u8, Ordering::Relaxed);
+}
+
+pub fn current() -> Lang {
+    match CURRENT.load(Ordering::Relaxed) {
+        1 => Lang::En,
+        2 => Lang::Ru,
+        _ => {
+            let lang = system_language();
+            CURRENT.store(lang as u8, Ordering::Relaxed);
+            lang
+        }
+    }
+}
+
+type Table = Vec<Option<&'static str>>;
+
+fn tables() -> &'static [Table; 2] {
+    static TABLES: OnceLock<[Table; 2]> = OnceLock::new();
+    TABLES.get_or_init(|| [load(EN, "en"), load(RU, "ru")])
+}
+
+/// Never panics (it may run in the panic hook): a broken file gives an empty table, and the
+/// key name is shown instead. Tests make sure that does not happen.
+fn load(source: &str, name: &str) -> Table {
+    let mut strings = match parse(source) {
+        Ok(strings) => strings,
+        Err(err) => {
+            log::error!("cannot parse the {name} texts: {err}");
+            HashMap::new()
+        }
+    };
+    Key::ALL
+        .iter()
+        .map(|key| {
+            strings
+                .remove(key.name())
+                .map(|text| &*Box::leak(text.into_boxed_str()))
+        })
+        .collect()
+}
+
+fn parse(source: &str) -> Result<HashMap<String, String>, toml::de::Error> {
+    toml::from_str(source)
+}
+
+/// The text of `key` in the current language.
+pub fn tr(key: Key) -> &'static str {
+    let [en, ru] = tables();
+    let index = key as usize;
+    if current() == Lang::Ru
+        && let Some(text) = ru[index]
+    {
+        return text;
+    }
+    en[index].unwrap_or_else(|| key.name())
+}
+
+/// `tr` with `{name}` replaced by the given values. A name that isn't given stays as it is.
+pub fn tr_args(key: Key, args: &[(&str, &dyn Display)]) -> String {
+    let template = tr(key);
+    let mut out = String::with_capacity(template.len() + 16);
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        match placeholder_at(tail) {
+            Some(name) => {
+                match args.iter().find(|(n, _)| *n == name) {
+                    Some((_, value)) => out.push_str(&value.to_string()),
+                    None => out.push_str(&tail[..name.len() + 2]),
+                }
+                rest = &tail[name.len() + 2..];
+            }
+            None => {
+                out.push('{');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `{name}` at the start of `text` (name: lowercase letters and `_`), the name only.
+fn placeholder_at(text: &str) -> Option<&str> {
+    let inner = text.strip_prefix('{')?;
+    let end = inner.find('}')?;
+    let name = &inner[..end];
+    (!name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')).then_some(name)
+}
+
+/// The language for a Windows language tag such as `ru-RU`; anything else is English.
+pub fn lang_from_tag(tag: &str) -> Lang {
+    let primary = tag.split(['-', '_']).next().unwrap_or("");
+    if primary.eq_ignore_ascii_case("ru") {
+        Lang::Ru
+    } else {
+        Lang::En
+    }
+}
+
+fn system_language() -> Lang {
+    system_tag().map_or(Lang::En, |tag| lang_from_tag(&tag))
+}
+
+/// The first of the user's preferred display languages, e.g. `ru-RU`.
+#[cfg(windows)]
+fn system_tag() -> Option<String> {
+    use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    use windows::core::PWSTR;
+
+    let mut count = 0u32;
+    let mut len = 0u32;
+    // SAFETY: the first call only asks for the buffer size; the second one gets a buffer of
+    // exactly that many UTF-16 units. All pointers live for the call.
+    unsafe {
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut len).ok()?;
+        if len == 0 {
+            return None;
+        }
+        let mut buffer = vec![0u16; len as usize];
+        GetUserPreferredUILanguages(
+            MUI_LANGUAGE_NAME,
+            &mut count,
+            Some(PWSTR(buffer.as_mut_ptr())),
+            &mut len,
+        )
+        .ok()?;
+        // A list of NUL-terminated names; the first one is the preferred.
+        let end = buffer.iter().position(|&unit| unit == 0)?;
+        Some(String::from_utf16_lossy(&buffer[..end]))
+    }
+}
+
+#[cfg(not(windows))]
+fn system_tag() -> Option<String> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn names() -> BTreeSet<&'static str> {
+        Key::ALL.iter().map(|key| key.name()).collect()
+    }
+
+    fn placeholders(text: &str) -> BTreeSet<&str> {
+        let mut found = BTreeSet::new();
+        let mut rest = text;
+        while let Some(start) = rest.find('{') {
+            rest = &rest[start..];
+            match placeholder_at(rest) {
+                Some(name) => {
+                    found.insert(name);
+                    rest = &rest[name.len() + 2..];
+                }
+                None => rest = &rest[1..],
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn key_names_are_unique_and_indexed_in_order() {
+        assert_eq!(names().len(), Key::ALL.len());
+        for (index, key) in Key::ALL.iter().enumerate() {
+            assert_eq!(*key as usize, index, "{} is out of order", key.name());
+        }
+    }
+
+    #[test]
+    fn every_language_has_exactly_the_keys() {
+        for (language, source) in [("en", EN), ("ru", RU)] {
+            let strings = parse(source).unwrap_or_else(|err| panic!("{language}.toml: {err}"));
+            let have: BTreeSet<&str> = strings.keys().map(String::as_str).collect();
+            let missing: Vec<_> = names().difference(&have).copied().collect();
+            let extra: Vec<_> = have.difference(&names()).copied().collect();
+            assert!(missing.is_empty(), "{language}.toml lacks {missing:?}");
+            assert!(extra.is_empty(), "{language}.toml has unused {extra:?}");
+            for (key, text) in &strings {
+                assert!(!text.trim().is_empty(), "{language}.toml: {key} is empty");
+            }
+        }
+    }
+
+    #[test]
+    fn languages_use_the_same_placeholders() {
+        let en = parse(EN).unwrap();
+        let ru = parse(RU).unwrap();
+        for key in Key::ALL {
+            let name = key.name();
+            assert_eq!(
+                placeholders(&en[name]),
+                placeholders(&ru[name]),
+                "placeholders of {name} differ"
+            );
+        }
+    }
+
+    #[test]
+    fn placeholders_are_replaced_in_one_pass() {
+        let en = parse(EN).unwrap();
+        let template = &en[Key::NoticeNewerVersion.name()];
+        assert!(template.contains("{version}"));
+        // A value that looks like a placeholder is not replaced again.
+        let text = tr_args(Key::NoticeReadFailed, &[("error", &"{error}")]);
+        assert!(text.contains("{error}"));
+        // A name that isn't given stays as written.
+        assert!(tr_args(Key::NoticeNewerVersion, &[]).contains("{version}"));
+    }
+
+    #[test]
+    fn language_is_found_by_tag() {
+        assert_eq!(lang_from_tag("ru-RU"), Lang::Ru);
+        assert_eq!(lang_from_tag("ru"), Lang::Ru);
+        assert_eq!(lang_from_tag("RU_ru"), Lang::Ru);
+        assert_eq!(lang_from_tag("en-US"), Lang::En);
+        assert_eq!(lang_from_tag("de-DE"), Lang::En);
+        assert_eq!(lang_from_tag("rue"), Lang::En);
+        assert_eq!(lang_from_tag(""), Lang::En);
+    }
+
+    #[test]
+    fn unknown_language_in_the_file_means_auto() {
+        #[derive(Deserialize)]
+        struct File {
+            language: Language,
+        }
+        let parse = |text: &str| toml::from_str::<File>(text).unwrap().language;
+        assert_eq!(parse("language = \"ru\""), Language::Ru);
+        assert_eq!(parse("language = \"en\""), Language::En);
+        assert_eq!(parse("language = \"auto\""), Language::Auto);
+        assert_eq!(parse("language = \"klingon\""), Language::Auto);
+    }
+
+    #[test]
+    fn language_round_trips_through_toml() {
+        #[derive(Serialize, Deserialize, PartialEq, Debug)]
+        struct File {
+            language: Language,
+        }
+        for language in Language::ALL {
+            let text = toml::to_string(&File { language }).unwrap();
+            assert_eq!(toml::from_str::<File>(&text).unwrap().language, language);
+        }
+    }
+}
