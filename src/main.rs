@@ -3,10 +3,10 @@
 mod app;
 mod autostart;
 mod capture;
+mod colors;
 mod config;
 mod display;
 mod error_dialog;
-mod glow;
 mod i18n;
 mod instance;
 mod logging;
@@ -103,7 +103,7 @@ fn run(instance: instance::Primary) -> eframe::Result<()> {
         "SideGlow",
         options,
         Box::new(|cc| {
-            ui::fonts::install(&cc.egui_ctx);
+            ui::install_fonts(&cc.egui_ctx);
             let icon = tray_icon::Icon::from_rgba(ICON_RGBA.to_vec(), ICON_SIZE, ICON_SIZE)?;
             Ok(Box::new(SideGlowApp::new(cc, icon, instance)?))
         }),

@@ -9,11 +9,11 @@ use super::glow::repaint::Repaint;
 use super::glow_mesh::{MeshShape, glow_mesh};
 use super::hover::{HoverReader, Target};
 use super::overlay::{CaptureExclusion, OverlayState, overlay_builder};
+use crate::colors::bus::ColorBus;
+use crate::colors::{SourceId, ZoneKey};
 use crate::config::{BlackBarsConfig, Config, Cutout, Edge, GlowMode};
 use crate::display::layout::{BarRect, bar_rects};
 use crate::display::{MonitorInfo, PxRect};
-use crate::glow::bus::ColorBus;
-use crate::glow::{SourceId, ZoneKey};
 use eframe::egui::{self, Shape, ViewportId};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -382,10 +382,10 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::colors::bus::SourceBars;
     use crate::display::MonitorInfo;
     use crate::display::layout::Insets;
     use crate::display::test_support::Change;
-    use crate::glow::bus::SourceBars;
     use eframe::egui::Rect;
     use std::collections::HashSet;
 

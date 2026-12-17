@@ -2,7 +2,7 @@
 
 use super::average::{ChannelOrder, Pixels, average_segments};
 use super::bars::{LINES, extract_columns, extract_rows, line_position};
-use crate::glow::Rgb;
+use crate::colors::Rgb;
 use anyhow::{Context as _, Result};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BOX, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,

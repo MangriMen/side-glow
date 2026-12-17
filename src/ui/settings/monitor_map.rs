@@ -1,12 +1,13 @@
 //! The scaled-down picture of the desktop at the top of the settings.
 
+use crate::colors::ZoneKey;
+use crate::colors::bus::ColorBus;
+use crate::colors::color::adjust;
 use crate::config::{Config, Edge, MonitorId};
 use crate::display::layout::{ResolvedOutput, source_monitors};
 use crate::display::{MonitorInfo, PxRect};
-use crate::glow::ZoneKey;
-use crate::glow::bus::ColorBus;
-use crate::glow::color::{adjust, to_color32};
 use crate::i18n::{Key, tr};
+use crate::ui::glow::to_color32;
 use eframe::egui::{self, Align2, FontId, Rect, Sense, StrokeKind};
 
 /// Scaled-down picture of the virtual desktop. Captured monitors are highlighted, and

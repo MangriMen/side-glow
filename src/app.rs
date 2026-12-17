@@ -1,19 +1,17 @@
 use crate::autostart;
 use crate::capture::{CaptureService, add_bars_zones, plan_sources};
+use crate::colors::bus::ColorBus;
+use crate::colors::{SourceId, ZoneKey};
 use crate::config::store::ConfigStore;
 use crate::config::{Config, MonitorId, OutputKey};
 use crate::display::layout::{self, ResolvedOutput};
 use crate::display::{self, MonitorInfo};
-use crate::glow::bus::ColorBus;
-use crate::glow::{SourceId, ZoneKey};
 use crate::i18n::{self, Language};
 use crate::instance::Primary;
-use crate::ui::bars_glow::BarsGlows;
-use crate::ui::glow_window::{GlowSpec, GlowWindow};
-use crate::ui::hover::HoverWatcher;
-use crate::ui::settings::{self, SettingsAction, SettingsView};
-use crate::ui::tray::{Tray, TrayCommand};
-use crate::ui::zone_preview::{PreviewSpec, ZonePreview};
+use crate::ui::{
+    BarsGlows, GlowSpec, GlowWindow, HoverWatcher, PreviewSpec, SettingsAction, SettingsView, Tray,
+    TrayCommand, ZonePreview, show_settings,
+};
 use eframe::egui::{self, ViewportCommand, ViewportId};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -353,7 +351,7 @@ impl eframe::App for SideGlowApp {
         let status = self.capture.status();
         let action = egui::CentralPanel::default()
             .show(ui, |ui| {
-                settings::show(
+                show_settings(
                     ui,
                     &mut SettingsView {
                         config: &mut self.config,

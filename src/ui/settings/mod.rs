@@ -6,6 +6,8 @@ mod outputs;
 mod widgets;
 
 use crate::capture::SessionStatus;
+use crate::colors::SourceId;
+use crate::colors::bus::ColorBus;
 use crate::config::store::Notice;
 use crate::config::{
     BARS_MANUAL_RANGE, BARS_MIN_SIZE_RANGE, BARS_THRESHOLD_RANGE, BRIGHTNESS_RANGE, BlackBarsMode,
@@ -15,8 +17,6 @@ use crate::config::{
 };
 use crate::display::MonitorInfo;
 use crate::display::layout::{Insets, ResolvedOutput, source_monitors};
-use crate::glow::SourceId;
-use crate::glow::bus::ColorBus;
 use crate::i18n::{Key, Language, tr, tr_args};
 use bars_preview::{SourceScheme, bars_preview};
 use eframe::egui::{self, Color32, Sense};

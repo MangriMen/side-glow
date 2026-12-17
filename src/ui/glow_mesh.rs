@@ -1,10 +1,11 @@
 //! The mesh of a glow: a strip of colors along one side of a rectangle, fading out away from
 //! it. Used for the glow on a neighbouring monitor and for the glow on the bars.
 
+use super::glow::to_color32;
+use crate::colors::Rgb;
+use crate::colors::color::{BLACK_HI, BLACK_LO, light_alpha};
 use crate::config::{Edge, GlowMode};
 use crate::display::layout::SegmentLayout;
-use crate::glow::Rgb;
-use crate::glow::color::{BLACK_HI, BLACK_LO, light_alpha, to_color32};
 use eframe::egui::{self, Mesh, Pos2, Rect};
 
 /// Vertex columns across the glow depth; enough for a smooth falloff curve. Columns are

@@ -4,12 +4,12 @@
 
 use super::geometry::{cutout_in_window, rect_in_window};
 use super::overlay::{CaptureExclusion, OverlayState, overlay_builder};
+use crate::colors::SourceId;
 use crate::config::{BlackBarsMode, CaptureConfig, Config, Cutout, Edge};
 use crate::display::PxRect;
 use crate::display::layout::{
     Insets, PreviewGroup, bar_rects, capture_zone_in, content_rect, zone_rect,
 };
-use crate::glow::SourceId;
 use crate::i18n::{self, Key, Lang, tr, tr_args};
 use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, ViewportId, pos2, vec2,

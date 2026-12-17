@@ -1,9 +1,9 @@
 use super::bars::{BarsTracker, DETECT_INTERVAL, detect};
 use super::plan::{SourcePlan, zone_geometry};
 use super::sampler::{FrameTexture, StripSampler, ZoneSampler};
+use crate::colors::bus::{ColorBus, SourceBars};
 use crate::config::BlackBarsMode;
 use crate::display::layout::{Insets, content_rect};
-use crate::glow::bus::{ColorBus, SourceBars};
 use parking_lot::{Condvar, Mutex};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
