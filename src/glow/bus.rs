@@ -61,6 +61,11 @@ impl ColorBus {
         *self.bars_readers.lock() = sources.into_iter().collect();
     }
 
+    #[cfg(test)]
+    pub fn bars_readers(&self) -> HashSet<SourceId> {
+        self.bars_readers.lock().clone()
+    }
+
     /// A late frame, one in flight or a session still being stopped can put colors of a zone
     /// back after `retain` dropped them; the next pass removes them again. The colors of
     /// `Bars` are keyed by the identity of the session's monitor, so a stale write lands on a

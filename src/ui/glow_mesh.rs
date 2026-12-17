@@ -614,4 +614,220 @@ mod tests {
         let first_center = 100.0 * (0.25 + 0.5 / 6.0);
         assert!((ys[ALONG_SUBDIVISIONS] - first_center).abs() < 1e-3);
     }
+
+    type Corner = ([f32; 2], [u8; 4]);
+
+    #[derive(Debug)]
+    struct Fingerprint {
+        vertices: usize,
+        indices: usize,
+        sum_x: f64,
+        sum_y: f64,
+        sum_rgba: [u64; 4],
+        sum_indices: u64,
+        /// First vertex, last of the first row, first of the last row, last vertex.
+        corners: [Corner; 4],
+    }
+
+    fn corner(mesh: &Mesh, i: usize) -> Corner {
+        let v = &mesh.vertices[i];
+        ([v.pos.x, v.pos.y], v.color.to_array())
+    }
+
+    fn fingerprint(mesh: &Mesh, cols: usize) -> Fingerprint {
+        let len = mesh.vertices.len();
+        assert_eq!(len % cols, 0, "{cols} columns do not fit {len} vertices");
+        let mut sum_rgba = [0u64; 4];
+        for v in &mesh.vertices {
+            for (sum, channel) in sum_rgba.iter_mut().zip(v.color.to_array()) {
+                *sum += u64::from(channel);
+            }
+        }
+        Fingerprint {
+            vertices: len,
+            indices: mesh.indices.len(),
+            sum_x: mesh.vertices.iter().map(|v| f64::from(v.pos.x)).sum(),
+            sum_y: mesh.vertices.iter().map(|v| f64::from(v.pos.y)).sum(),
+            sum_rgba,
+            sum_indices: mesh.indices.iter().map(|&i| u64::from(i)).sum(),
+            corners: [
+                corner(mesh, 0),
+                corner(mesh, cols - 1),
+                corner(mesh, len - cols),
+                corner(mesh, len - 1),
+            ],
+        }
+    }
+
+    fn assert_fingerprint(name: &str, actual: &Fingerprint, expected: &Fingerprint) {
+        let msg = format!("{name}: mesh changed\n actual: {actual:#?}\n expected: {expected:#?}");
+        assert_eq!(actual.vertices, expected.vertices, "{msg}");
+        assert_eq!(actual.indices, expected.indices, "{msg}");
+        assert_eq!(actual.sum_rgba, expected.sum_rgba, "{msg}");
+        assert_eq!(actual.sum_indices, expected.sum_indices, "{msg}");
+        assert!((actual.sum_x - expected.sum_x).abs() < 1e-3, "{msg}");
+        assert!((actual.sum_y - expected.sum_y).abs() < 1e-3, "{msg}");
+        for (a, e) in actual.corners.iter().zip(&expected.corners) {
+            assert!(
+                (a.0[0] - e.0[0]).abs() < 1e-3 && (a.0[1] - e.0[1]).abs() < 1e-3,
+                "{msg}"
+            );
+            assert_eq!(a.1, e.1, "{msg}");
+        }
+    }
+
+    struct Golden {
+        name: &'static str,
+        shape: MeshShape,
+        colors: Vec<Rgb>,
+        look: MeshLook,
+        cols: usize,
+        expected: Fingerprint,
+    }
+
+    // The expected values were recorded from the code at 3a2190b; a change in them means the
+    // mesh changed (stage 13 of the refactor must keep them).
+    #[test]
+    fn the_mesh_matches_the_recorded_golden_values() {
+        let sized = |x: f32, y: f32, w: f32, h: f32| {
+            Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
+        };
+        let cases = vec![
+            Golden {
+                name: "overlay, falloff, black transparent",
+                shape: shape(Edge::Left),
+                colors: COLORS.to_vec(),
+                look: look(GlowMode::Overlay),
+                cols: FALLOFF_COLUMNS,
+                expected: Fingerprint {
+                    vertices: 408,
+                    indices: 2208,
+                    sum_x: 7070.486655712128,
+                    sum_y: 20399.999656677246,
+                    sum_rgba: [23322, 17313, 23322, 55403],
+                    sum_indices: 449328,
+                    corners: [
+                        ([0.0, 0.0], [255, 0, 0, 255]),
+                        ([99.999954, 0.0], [3, 0, 0, 3]),
+                        ([0.0, 100.0], [0, 0, 255, 255]),
+                        ([99.999954, 100.0], [0, 0, 3, 3]),
+                    ],
+                },
+            },
+            Golden {
+                name: "dedicated, falloff, partial along",
+                shape: MeshShape {
+                    rect: sized(10.0, 20.0, 300.0, 80.0),
+                    anchor: Edge::Top,
+                    along: (0.2, 0.8),
+                    spread: Some(0.25),
+                    hole: None,
+                },
+                colors: vec![[0.9, 0.5, 0.1], [0.05, 0.05, 0.05]],
+                look: MeshLook {
+                    fade: 0.7,
+                    ..look(GlowMode::Dedicated)
+                },
+                cols: FALLOFF_COLUMNS,
+                expected: Fingerprint {
+                    vertices: 312,
+                    indices: 1656,
+                    sum_x: 49920.00119018555,
+                    sum_y: 13169.368585586548,
+                    sum_rgba: [25749, 20685, 11958, 55848],
+                    sum_indices: 257508,
+                    corners: [
+                        ([10.0, 20.0], [170, 132, 62, 179]),
+                        ([10.0, 100.00001], [46, 34, 13, 179]),
+                        ([310.0, 20.0], [44, 44, 44, 179]),
+                        ([310.0, 100.00001], [7, 7, 7, 179]),
+                    ],
+                },
+            },
+            Golden {
+                name: "overlay, flat, opaque black",
+                shape: bar(Edge::Right, None),
+                colors: COLORS.to_vec(),
+                look: MeshLook {
+                    opacity: 0.6,
+                    black_transparent: false,
+                    ..look(GlowMode::Overlay)
+                },
+                cols: 2,
+                expected: Fingerprint {
+                    vertices: 34,
+                    indices: 96,
+                    sum_x: 2040.0,
+                    sum_y: 1359.9999885559082,
+                    sum_rgba: [2190, 1626, 2190, 5202],
+                    sum_indices: 1584,
+                    corners: [
+                        ([110.0, 20.0], [153, 0, 0, 153]),
+                        ([10.0, 20.0], [153, 0, 0, 153]),
+                        ([110.0, 60.0], [0, 0, 153, 153]),
+                        ([10.0, 60.0], [0, 0, 153, 153]),
+                    ],
+                },
+            },
+            Golden {
+                name: "overlay, flat, with a cutout",
+                shape: bar(Edge::Bottom, Some(hole_rect(33.0, 30.0, 71.0, 45.0))),
+                colors: COLORS.to_vec(),
+                look: MeshLook {
+                    opacity: 0.6,
+                    black_transparent: false,
+                    ..look(GlowMode::Overlay)
+                },
+                cols: 4,
+                expected: Fingerprint {
+                    vertices: 76,
+                    indices: 288,
+                    sum_x: 4495.999923706055,
+                    sum_y: 2945.0,
+                    sum_rgba: [4936, 4056, 4752, 11628],
+                    sum_indices: 10944,
+                    corners: [
+                        ([10.0, 60.0], [153, 0, 0, 153]),
+                        ([10.0, 20.0], [153, 0, 0, 153]),
+                        ([110.0, 60.0], [0, 0, 153, 153]),
+                        ([110.0, 20.0], [0, 0, 153, 153]),
+                    ],
+                },
+            },
+            Golden {
+                name: "overlay, flat, corner cutout, dark color",
+                shape: bar(Edge::Top, {
+                    let rect = bar(Edge::Top, None).rect;
+                    Some(hole_rect(
+                        rect.right() - 20.0,
+                        rect.bottom() - 10.0,
+                        500.0,
+                        500.0,
+                    ))
+                }),
+                colors: vec![[0.02, 0.02, 0.02], [1.0, 1.0, 1.0]],
+                look: look(GlowMode::Overlay),
+                cols: 3,
+                expected: Fingerprint {
+                    vertices: 42,
+                    indices: 132,
+                    sum_x: 2610.0,
+                    sum_y: 1820.0,
+                    sum_rgba: [6465, 6465, 6465, 8235],
+                    sum_indices: 2370,
+                    corners: [
+                        ([10.0, 20.0], [14, 14, 14, 90]),
+                        ([10.0, 60.0], [14, 14, 14, 90]),
+                        ([110.0, 20.0], [255, 255, 255, 255]),
+                        ([110.0, 60.0], [255, 255, 255, 255]),
+                    ],
+                },
+            },
+        ];
+        for case in &cases {
+            let mesh = glow_mesh(&case.shape, &case.colors, &case.look);
+            let actual = fingerprint(&mesh, case.cols);
+            assert_fingerprint(case.name, &actual, &case.expected);
+        }
+    }
 }

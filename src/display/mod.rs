@@ -2,6 +2,8 @@
 
 mod enumerate;
 pub mod layout;
+#[cfg(test)]
+pub(crate) mod test_support;
 mod watch;
 
 pub use enumerate::enumerate_monitors;

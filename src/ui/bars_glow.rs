@@ -174,6 +174,14 @@ pub struct BarsGlows {
 /// A window of one pass: its spec, the window if it exists, and whether it is shown.
 type PlannedWindow = (BarsGlowSpec, Option<BarsGlowWindow>, bool);
 
+/// Colors published before the readers were set woke nobody, and a still picture
+/// publishes no more: look again for them.
+fn colors_came_unseen(windows: &[PlannedWindow], bus: &ColorBus) -> bool {
+    windows
+        .iter()
+        .any(|(spec, _, shown)| !shown && spec.has_bars(bus))
+}
+
 /// The windows of one pass, decided by `BarsGlows::plan`.
 pub struct BarsPlan {
     windows: Vec<PlannedWindow>,
@@ -201,7 +209,17 @@ impl BarsGlows {
     /// The sources with bars are told to the bus first: from then on the colors of their
     /// edges wake the UI, which is what shows the window.
     pub fn plan(&mut self, bus: &ColorBus, config: &Config, sources: &[MonitorInfo]) -> BarsPlan {
-        let now = Instant::now();
+        self.plan_at(bus, config, sources, Instant::now())
+    }
+
+    /// `plan` at a given time, so that the grace can be tested.
+    fn plan_at(
+        &mut self,
+        bus: &ColorBus,
+        config: &Config,
+        sources: &[MonitorInfo],
+        now: Instant,
+    ) -> BarsPlan {
         let mut seen = HashMap::new();
         let mut wake = None;
         let mut windows = Vec::new();
@@ -221,12 +239,7 @@ impl BarsGlows {
             windows.push((spec, self.windows.remove(&id), life.show));
         }
         bus.set_bars_readers(readers);
-        // Colors published before the readers were set woke nobody, and a still picture
-        // publishes no more: look again for them.
-        if windows
-            .iter()
-            .any(|(spec, _, shown)| !shown && spec.has_bars(bus))
-        {
+        if colors_came_unseen(&windows, bus) {
             wake = Some(Duration::ZERO);
         }
         // Whatever is left belongs to a source that is gone; dropped, the window closes.
@@ -414,8 +427,10 @@ fn render(
 mod tests {
     use super::*;
     use crate::display::MonitorInfo;
+    use crate::display::test_support::Change;
     use crate::glow::bus::SourceBars;
     use eframe::egui::Rect;
+    use std::collections::HashSet;
 
     #[test]
     fn the_window_stays_for_the_grace_after_the_last_bar() {
@@ -623,5 +638,264 @@ mod tests {
         assert!(state.fade_time.is_none());
         assert!(state.edges.iter().all(|e| e.fade.is_none()));
         assert_eq!(edge_index(Edge::Bottom), 3);
+    }
+
+    /// The spec of one monitor after `change` to the default config (30 fps).
+    fn spec_after(change: impl Fn(&mut Config)) -> BarsGlowSpec {
+        let mut config = Config::default();
+        change(&mut config);
+        BarsGlowSpec::new(&monitor_at(0), &config)
+    }
+
+    #[test]
+    fn the_spec_is_the_same_for_the_same_config() {
+        assert_eq!(spec_after(|_| {}), spec_after(|_| {}));
+    }
+
+    #[test]
+    fn what_the_drawing_depends_on_changes_the_spec() {
+        // Every one of these has to reach the window; a missed one is a setting that does
+        // nothing until the window is rebuilt.
+        let changes: Vec<Change> = vec![
+            ("bars mode", |c| {
+                c.capture.black_bars.mode = crate::config::BlackBarsMode::Auto
+            }),
+            ("bars threshold", |c| c.capture.black_bars.threshold += 1),
+            ("manual bars", |c| c.capture.black_bars.manual.top = 10.0),
+            ("opacity of the bars glow", |c| c.bars_glow.opacity -= 0.25),
+            ("black transparent", |c| {
+                c.look.black_transparent = !c.look.black_transparent
+            }),
+            ("brightness", |c| c.look.brightness += 0.25),
+            ("saturation", |c| c.look.saturation += 0.25),
+            ("smoothing", |c| c.look.smoothing_ms += 100.0),
+            // 30 and 60 fps are both capped at 60 for the animation, so go below.
+            ("animation frame", |c| c.capture.target_fps = 10),
+            ("fade on hover of the bars glow", |c| {
+                c.bars_glow.fade_on_hover = !c.bars_glow.fade_on_hover
+            }),
+            ("fade time", |c| c.look.fade_ms += 100.0),
+            ("cutout switched on", |c| c.bars_glow.cutout_enabled = true),
+        ];
+        let base = spec_after(|_| {});
+        for (name, change) in changes {
+            assert_ne!(spec_after(change), base, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_changed_cutout_changes_the_spec_only_while_it_is_on() {
+        let set = |c: &mut Config, x0: f32| {
+            c.bars_glow.cutout = Cutout {
+                x0,
+                y0: 90.0,
+                x1: 80.0,
+                y1: 99.0,
+            }
+        };
+        let on = |x0: f32| {
+            spec_after(|c| {
+                c.bars_glow.cutout_enabled = true;
+                set(c, x0);
+            })
+        };
+        assert_ne!(on(20.0), on(30.0));
+        // Remembered while off, but not drawn, so not a reason to touch the window.
+        let off = |x0: f32| spec_after(|c| set(c, x0));
+        assert_eq!(off(20.0), off(30.0));
+        assert_eq!(off(20.0), spec_after(|_| {}));
+    }
+
+    #[test]
+    fn a_different_monitor_is_a_different_spec() {
+        let config = Config::default();
+        let at_zero = BarsGlowSpec::new(&monitor_at(0), &config);
+        assert_ne!(at_zero, BarsGlowSpec::new(&monitor_at(2560), &config));
+        let mut scaled = monitor_at(0);
+        scaled.scale = 1.5;
+        assert_ne!(at_zero, BarsGlowSpec::new(&scaled, &config));
+    }
+
+    #[test]
+    fn what_the_drawing_does_not_depend_on_leaves_the_spec_alone() {
+        let changes: Vec<Change> = vec![
+            ("opacity of the glow", |c| c.look.opacity -= 0.25),
+            ("glow spread", |c| c.look.glow_spread += 0.1),
+            ("backing", |c| {
+                c.look.backing = match c.look.backing {
+                    GlowMode::Overlay => GlowMode::Dedicated,
+                    _ => GlowMode::Overlay,
+                }
+            }),
+            ("fade on hover of the glow", |c| {
+                c.look.fade_on_hover = !c.look.fade_on_hover
+            }),
+            ("segments", |c| c.capture.segments += 1),
+            ("zone depth", |c| c.capture.zone_depth_px += 1),
+            ("sample stride", |c| c.capture.sample_stride += 1),
+            ("bars glow enabled", |c| {
+                c.bars_glow.enabled = !c.bars_glow.enabled
+            }),
+            ("hide from capture", |c| {
+                c.hide_from_capture = !c.hide_from_capture
+            }),
+            ("hide preview from capture", |c| {
+                c.hide_preview_from_capture = !c.hide_preview_from_capture
+            }),
+            ("zone preview", |c| {
+                c.show_zone_preview = !c.show_zone_preview
+            }),
+            // Both are capped at 60 for the animation.
+            ("fps above the animation cap", |c| c.capture.target_fps = 60),
+        ];
+        let base = spec_after(|_| {});
+        for (name, change) in changes {
+            assert_eq!(spec_after(change), base, "{name}");
+        }
+    }
+
+    fn shown(plan: &BarsPlan) -> Vec<bool> {
+        plan.windows.iter().map(|(_, _, shown)| *shown).collect()
+    }
+
+    fn top_colors(bus: &ColorBus, monitor: &MonitorInfo) {
+        let source = SourceId::of(monitor);
+        bus.publish(ZoneKey::Bars(source, Edge::Top), vec![[1.0; 3]]);
+    }
+
+    fn manual_config() -> Config {
+        let mut config = Config::default();
+        config.capture.black_bars = manual(10.0, 0.0);
+        config
+    }
+
+    #[test]
+    fn readers_are_sources_with_a_bar_or_a_shown_window() {
+        let monitors = [monitor_at(-2560), monitor_at(0), monitor_at(2560)];
+        let ids: Vec<_> = monitors.iter().map(SourceId::of).collect();
+        let bus = ColorBus::new(egui::Context::default());
+        let mut glows = BarsGlows::default();
+        let t0 = Instant::now();
+
+        // The manual bars are on every monitor; none has colors yet, so none is shown, but
+        // all have to be told colors of their edges wake the UI.
+        let plan = glows.plan_at(&bus, &manual_config(), &monitors, t0);
+        assert_eq!(shown(&plan), [false; 3]);
+        assert_eq!(plan.wake, None);
+        assert_eq!(
+            bus.bars_readers(),
+            ids.iter().copied().collect::<HashSet<_>>()
+        );
+
+        let plan = glows.plan_at(&bus, &Config::default(), &monitors, t0);
+        assert_eq!(shown(&plan), [false; 3]);
+        assert_eq!(plan.wake, None);
+        assert!(bus.bars_readers().is_empty());
+    }
+
+    #[test]
+    fn a_source_with_colors_is_shown() {
+        let monitors = [monitor_at(-2560), monitor_at(0), monitor_at(2560)];
+        let bus = ColorBus::new(egui::Context::default());
+        top_colors(&bus, &monitors[1]);
+        let plan = BarsGlows::default().plan_at(&bus, &manual_config(), &monitors, Instant::now());
+        assert_eq!(shown(&plan), [false, true, false]);
+        assert_eq!(plan.wake, None);
+    }
+
+    #[test]
+    fn colors_that_came_before_the_readers_ask_for_a_new_look() {
+        let monitor = monitor_at(0);
+        let bus = ColorBus::new(egui::Context::default());
+        let plan = BarsGlows::default().plan_at(
+            &bus,
+            &manual_config(),
+            std::slice::from_ref(&monitor),
+            Instant::now(),
+        );
+        assert!(!colors_came_unseen(&plan.windows, &bus));
+
+        // In `plan` this race is between `has_bars` and `set_bars_readers`; this check is
+        // what turns it into `wake = Some(ZERO)`.
+        top_colors(&bus, &monitor);
+        assert!(colors_came_unseen(&plan.windows, &bus));
+    }
+
+    #[test]
+    fn the_window_waits_out_the_grace_over_several_passes() {
+        let monitor = monitor_at(0);
+        let sources = std::slice::from_ref(&monitor);
+        let config = manual_config();
+        let bus = ColorBus::new(egui::Context::default());
+        let mut glows = BarsGlows::default();
+        let t0 = Instant::now();
+        let secs = |s| t0 + Duration::from_secs(s);
+
+        top_colors(&bus, &monitor);
+        let plan = glows.plan_at(&bus, &config, sources, t0);
+        assert_eq!(shown(&plan), [true]);
+        assert_eq!(plan.wake, None);
+
+        bus.retain(|_| false);
+        let plan = glows.plan_at(&bus, &config, sources, secs(1));
+        assert_eq!(shown(&plan), [true]);
+        assert_eq!(plan.wake, Some(BARS_GRACE - Duration::from_secs(1)));
+
+        let plan = glows.plan_at(&bus, &config, sources, t0 + BARS_GRACE);
+        assert_eq!(shown(&plan), [false]);
+        assert_eq!(plan.wake, None);
+        // Hidden, but the manual bars are still there to get colors for: still a reader.
+        assert_eq!(bus.bars_readers().len(), 1);
+    }
+
+    #[test]
+    fn the_smallest_wake_wins() {
+        let (a, b) = (monitor_at(0), monitor_at(2560));
+        let sources = [a.clone(), b.clone()];
+        let config = manual_config();
+        let bus = ColorBus::new(egui::Context::default());
+        let mut glows = BarsGlows::default();
+        let t0 = Instant::now();
+        let secs = |s| t0 + Duration::from_secs(s);
+
+        // A is seen at t0; at 1 s it has lost its colors and B has got its own (seen at 1 s).
+        top_colors(&bus, &a);
+        glows.plan_at(&bus, &config, &sources, t0);
+        bus.retain(|_| false);
+        top_colors(&bus, &b);
+        let plan = glows.plan_at(&bus, &config, &sources, secs(1));
+        assert_eq!(shown(&plan), [true, true]);
+        assert_eq!(plan.wake, Some(BARS_GRACE - Duration::from_secs(1)));
+
+        // At 2 s both wait: A has 1 s of the grace left, B has 2 s.
+        bus.retain(|_| false);
+        let plan = glows.plan_at(&bus, &config, &sources, secs(2));
+        assert_eq!(shown(&plan), [true, true]);
+        assert_eq!(plan.wake, Some(BARS_GRACE - Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn a_removed_source_is_forgotten() {
+        let monitor = monitor_at(0);
+        let sources = std::slice::from_ref(&monitor);
+        let config = manual_config();
+        let bus = ColorBus::new(egui::Context::default());
+        let mut glows = BarsGlows::default();
+        let t0 = Instant::now();
+        let secs = |s| t0 + Duration::from_secs(s);
+
+        top_colors(&bus, &monitor);
+        let plan = glows.plan_at(&bus, &config, sources, t0);
+        assert_eq!(shown(&plan), [true]);
+        bus.retain(|_| false);
+
+        let plan = glows.plan_at(&bus, &config, &[], secs(1));
+        assert!(shown(&plan).is_empty());
+        assert!(bus.bars_readers().is_empty());
+
+        // Back within the grace of the old time, but the grace went with the source.
+        let plan = glows.plan_at(&bus, &config, sources, secs(2));
+        assert_eq!(shown(&plan), [false]);
+        assert_eq!(plan.wake, None);
     }
 }
