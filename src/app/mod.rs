@@ -111,7 +111,7 @@ impl SideGlowApp {
             reconciled: LastInputs::default(),
             desired: Desired::default(),
             previews_bars: None,
-            capture: CaptureService::new(WgcBackend::new(bus.clone())),
+            capture: CaptureService::new(WgcBackend::new(bus.clone()), wake_root(ctx)),
             bus,
             glows: Vec::new(),
             hover: HoverWatcher::new(wake_root(ctx)),
