@@ -42,6 +42,14 @@ struct GridHole {
     dist: (f32, f32),
 }
 
+impl GridHole {
+    /// Whether the point is strictly inside: a cell whose center lies on a border of the hole
+    /// is kept.
+    fn contains(&self, along: f32, dist: f32) -> bool {
+        along > self.along.0 && along < self.along.1 && dist > self.dist.0 && dist < self.dist.1
+    }
+}
+
 fn grid_hole(shape: &MeshShape, hole: Rect) -> Option<GridHole> {
     let rect = shape.rect;
     let cut = hole.intersect(rect);
@@ -121,6 +129,11 @@ fn falloff_point(t: f32, spread: f32) -> (f32, f32) {
 /// keeps each GPU-interpolated step small enough to hide it.
 const ALONG_SUBDIVISIONS: usize = 4;
 
+/// Mixes two colors in linear light, as the colors are linear here.
+fn mix_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    [0, 1, 2].map(|ch| egui::lerp(a[ch]..=b[ch], t))
+}
+
 /// Inserts `ALONG_SUBDIVISIONS - 1` linearly-interpolated points between each pair of
 /// adjacent anchors.
 fn densify_rows(anchors: &[(f32, Rgb)]) -> Vec<(f32, Rgb)> {
@@ -131,8 +144,7 @@ fn densify_rows(anchors: &[(f32, Rgb)]) -> Vec<(f32, Rgb)> {
         for step in 0..ALONG_SUBDIVISIONS {
             let t = step as f32 / ALONG_SUBDIVISIONS as f32;
             let along = egui::lerp(a0..=a1, t);
-            let color = [0, 1, 2].map(|ch| egui::lerp(c0[ch]..=c1[ch], t));
-            rows.push((along, color));
+            rows.push((along, mix_rgb(c0, c1, t)));
         }
     }
     rows.push(*anchors.last().expect("at least one row"));
@@ -142,11 +154,22 @@ fn densify_rows(anchors: &[(f32, Rgb)]) -> Vec<(f32, Rgb)> {
 /// A grid of vertices: rows along the edge at (and between) the segment centers, columns
 /// across the glow depth following the falloff curve.
 pub fn glow_mesh(shape: &MeshShape, colors: &[Rgb], look: &MeshLook) -> Mesh {
-    let rect = shape.rect;
+    let mut rows = build_rows(shape.along, colors);
+    let mut columns = build_columns(shape.spread);
+    let hole = cut_hole(shape, &mut rows, &mut columns);
+    let mut mesh = Mesh::default();
+    emit_vertices(&mut mesh, shape, &rows, &columns, look);
+    emit_triangles(&mut mesh, &rows, &columns, hole.as_ref());
+    mesh
+}
+
+/// Rows along the edge at (and between) the segment centers, the ends continued with the
+/// first and the last color.
+fn build_rows(along: (f32, f32), colors: &[Rgb]) -> Vec<(f32, Rgb)> {
     let count = colors.len();
     let layout = SegmentLayout {
         source: (0.0, 1.0),
-        target: shape.along,
+        target: along,
     };
     let mut anchors: Vec<(f32, Rgb)> = Vec::with_capacity(count + 2);
     anchors.push((0.0, colors[0]));
@@ -157,82 +180,109 @@ pub fn glow_mesh(shape: &MeshShape, colors: &[Rgb], look: &MeshLook) -> Mesh {
             .map(|(i, &c)| (layout.target_center(i, count), c)),
     );
     anchors.push((1.0, colors[count - 1]));
-    let mut rows = densify_rows(&anchors);
+    densify_rows(&anchors)
+}
 
-    let anchor = shape.anchor;
-    let reach = anchor.across((rect.width(), rect.height()));
-    let ranges = (rect.x_range(), rect.y_range());
-    let (span, depth) = (anchor.along(ranges), anchor.across(ranges));
-    let point = |along: f32, dist: f32| -> Pos2 {
-        let a = egui::lerp(span.min..=span.max, along);
-        let d = if anchor.is_far() {
-            depth.max - dist
-        } else {
-            depth.min + dist
-        };
-        let (x, y) = anchor.to_xy(a, d);
-        egui::pos2(x, y)
-    };
-
-    // Distance across the depth as a fraction, and the intensity there.
-    let mut columns: Vec<(f32, f32)> = match shape.spread {
+/// Distance across the depth as a fraction, and the intensity there: the falloff curve, or
+/// two columns of full intensity for a flat glow.
+fn build_columns(spread: Option<f32>) -> Vec<(f32, f32)> {
+    match spread {
         Some(spread) => (0..FALLOFF_COLUMNS)
             .map(|col| falloff_point(col as f32 / (FALLOFF_COLUMNS - 1) as f32, spread))
             .collect(),
         None => vec![(0.0, 1.0), (1.0, 1.0)],
-    };
+    }
+}
 
+/// Cuts the grid along the sides of the shape's hole, if it has one that is not degenerate,
+/// and returns the hole in the grid's lines.
+fn cut_hole(
+    shape: &MeshShape,
+    rows: &mut Vec<(f32, Rgb)>,
+    columns: &mut Vec<(f32, f32)>,
+) -> Option<GridHole> {
     debug_assert!(
         shape.hole.is_none() || shape.spread.is_none(),
         "a hole is only supported in a flat glow"
     );
-    let hole = shape
+    shape
         .hole
         .filter(|_| shape.spread.is_none())
         .and_then(|hole| grid_hole(shape, hole))
         .map(|hole| {
             // Colors between rows are mixed in linear light, as `densify_rows` does.
-            let mix_color =
-                |a: Rgb, b: Rgb, t: f32| [0, 1, 2].map(|ch| egui::lerp(a[ch]..=b[ch], t));
             let mix_weight = |a: f32, b: f32, t: f32| egui::lerp(a..=b, t);
             GridHole {
                 along: (
-                    cut_line(&mut rows, hole.along.0, mix_color),
-                    cut_line(&mut rows, hole.along.1, mix_color),
+                    cut_line(rows, hole.along.0, mix_rgb),
+                    cut_line(rows, hole.along.1, mix_rgb),
                 ),
                 dist: (
-                    cut_line(&mut columns, hole.dist.0, mix_weight),
-                    cut_line(&mut columns, hole.dist.1, mix_weight),
+                    cut_line(columns, hole.dist.0, mix_weight),
+                    cut_line(columns, hole.dist.1, mix_weight),
                 ),
             }
-        });
+        })
+}
 
-    let mut mesh = Mesh::default();
-    for &(along, color) in &rows {
+/// The point of the glow `along` its edge and `dist` points away from the anchored side.
+fn grid_point(rect: Rect, anchor: Edge, along: f32, dist: f32) -> Pos2 {
+    let ranges = (rect.x_range(), rect.y_range());
+    let (span, depth) = (anchor.along(ranges), anchor.across(ranges));
+    let a = egui::lerp(span.min..=span.max, along);
+    let d = if anchor.is_far() {
+        depth.max - dist
+    } else {
+        depth.min + dist
+    };
+    let (x, y) = anchor.to_xy(a, d);
+    egui::pos2(x, y)
+}
+
+/// One vertex per crossing of a row and a column, row by row.
+fn emit_vertices(
+    mesh: &mut Mesh,
+    shape: &MeshShape,
+    rows: &[(f32, Rgb)],
+    columns: &[(f32, f32)],
+    look: &MeshLook,
+) {
+    let rect = shape.rect;
+    let anchor = shape.anchor;
+    let reach = anchor.across((rect.width(), rect.height()));
+    for &(along, color) in rows {
         let light = if look.black_transparent {
             light_alpha(color, BLACK_LO, BLACK_HI)
         } else {
             1.0
         };
-        for &(x_frac, weight) in &columns {
+        for &(x_frac, weight) in columns {
             let vertex_color = match look.backing {
                 GlowMode::Overlay => to_color32(color, weight * look.opacity * light * look.fade),
                 GlowMode::Dedicated => to_color32(color.map(|c| c * weight), look.fade),
             };
-            mesh.colored_vertex(point(along, x_frac * reach), vertex_color);
+            mesh.colored_vertex(
+                grid_point(rect, anchor, along, x_frac * reach),
+                vertex_color,
+            );
         }
     }
+}
+
+/// Two triangles per grid cell, except the cells inside the hole.
+fn emit_triangles(
+    mesh: &mut Mesh,
+    rows: &[(f32, Rgb)],
+    columns: &[(f32, f32)],
+    hole: Option<&GridHole>,
+) {
     let width = columns.len() as u32;
     for row in 0..rows.len() as u32 - 1 {
         for col in 0..width - 1 {
-            if let Some(hole) = &hole {
+            if let Some(hole) = hole {
                 let along = f32::midpoint(rows[row as usize].0, rows[row as usize + 1].0);
                 let dist = f32::midpoint(columns[col as usize].0, columns[col as usize + 1].0);
-                if along > hole.along.0
-                    && along < hole.along.1
-                    && dist > hole.dist.0
-                    && dist < hole.dist.1
-                {
+                if hole.contains(along, dist) {
                     continue;
                 }
             }
@@ -242,7 +292,6 @@ pub fn glow_mesh(shape: &MeshShape, colors: &[Rgb], look: &MeshLook) -> Mesh {
             mesh.add_triangle(i + 1, below + 1, below);
         }
     }
-    mesh
 }
 
 #[cfg(test)]

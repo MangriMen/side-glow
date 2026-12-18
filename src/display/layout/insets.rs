@@ -2,7 +2,7 @@
 //! report, and back.
 
 use crate::config::bars::ManualBars;
-use crate::config::{BARS_MANUAL_RANGE, BlackBarsConfig, BlackBarsMode};
+use crate::config::{BARS_MANUAL_RANGE, BlackBarsConfig, BlackBarsMode, Edge};
 
 /// Black bars on each side of a frame, in pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -21,6 +21,16 @@ impl Insets {
             bottom: vertical,
             left: horizontal,
             right: horizontal,
+        }
+    }
+
+    /// The bar at `edge`.
+    pub const fn side(self, edge: Edge) -> u32 {
+        match edge {
+            Edge::Left => self.left,
+            Edge::Right => self.right,
+            Edge::Top => self.top,
+            Edge::Bottom => self.bottom,
         }
     }
 
@@ -94,6 +104,20 @@ pub fn source_insets(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_edge_returns_its_own_bar() {
+        let insets = Insets {
+            top: 1,
+            bottom: 2,
+            left: 3,
+            right: 4,
+        };
+        assert_eq!(insets.side(Edge::Top), 1);
+        assert_eq!(insets.side(Edge::Bottom), 2);
+        assert_eq!(insets.side(Edge::Left), 3);
+        assert_eq!(insets.side(Edge::Right), 4);
+    }
 
     #[test]
     fn manual_bars_are_rounded_from_percent() {
