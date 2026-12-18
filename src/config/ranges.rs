@@ -81,8 +81,8 @@ impl OutputConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::super::parse;
     use super::*;
+    use crate::config::parse;
 
     #[test]
     fn sanitize_clamps_hand_edited_values() {

@@ -10,8 +10,8 @@ pub(super) fn legacy_version() -> u32 {
 
 impl Config {
     /// Brings a config read from a file up to date: the migrations from the version the file
-    /// declares, then clamping into range. A file from a newer version only gets this
-    /// version's number; the store keeps that file read-only.
+    /// declares, then clamping into range. A file from a newer version is not migrated, only
+    /// marked as this version and clamped; the store keeps that file read-only.
     pub fn upgrade(&mut self) {
         self.migrate();
         self.sanitize();
@@ -45,9 +45,9 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::super::parse;
     use super::*;
     use crate::config::OutputConfig;
+    use crate::config::parse;
 
     #[test]
     fn version_1_output_values_become_global() {

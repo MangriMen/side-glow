@@ -92,9 +92,8 @@ fn move_aside(path: &Path, err: &toml::de::Error) -> Loaded {
 
 #[cfg(test)]
 mod tests {
-    use super::super::paths::FILE_NAME;
-    use super::super::temp_dir;
     use super::*;
+    use crate::config::store::{paths::FILE_NAME, temp_dir};
 
     #[test]
     fn missing_file_loads_defaults_silently() {

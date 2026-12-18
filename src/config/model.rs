@@ -383,8 +383,8 @@ pub struct OutputKey(pub u64);
 
 #[cfg(test)]
 mod tests {
-    use super::super::parse;
     use super::*;
+    use crate::config::parse;
 
     #[test]
     fn edge_index_is_the_position_in_all() {
