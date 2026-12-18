@@ -10,6 +10,9 @@ runs: anything else on screen changes what is being captured.
 
 A run takes Warmup + Seconds + about 4 s; the total is printed before the start.
 
+A build made with `--features alloc-stats` also reports heap allocations per second
+(read from its log next to the config); other builds show NaN there.
+
 .EXAMPLE
 cargo build --release --examples
 ./scripts/bench.ps1 -Modes slow
@@ -57,6 +60,26 @@ function Get-GpuAverage($samples, [int] $processId) {
     } | Measure-Object -Average).Average
 }
 
+# Heap allocations per second over the measurement window, from the lines a build with
+# `--features alloc-stats` writes to its log (next to the config); NaN for other builds.
+function Get-AllocRates([string] $config) {
+    $none = [pscustomobject]@{ AllocsPerSec = [double]::NaN; AllocKBPerSec = [double]::NaN }
+    $log = Join-Path (Split-Path -Parent $config) 'sideglow.log'
+    if (-not (Test-Path $log)) { return $none }
+    $ms = 0.0; $allocs = 0.0; $bytes = 0.0
+    foreach ($line in Get-Content $log) {
+        if ($line -match '^\[\s*([\d.]+) .*alloc-stats ms=(\d+) allocs=(\d+) bytes=(\d+)' -and
+            [double]$Matches[1] -gt $Warmup) {
+            $ms += [double]$Matches[2]; $allocs += [double]$Matches[3]; $bytes += [double]$Matches[4]
+        }
+    }
+    if ($ms -eq 0) { return $none }
+    [pscustomobject]@{
+        AllocsPerSec = [math]::Round($allocs / $ms * 1000)
+        AllocKBPerSec = [math]::Round($bytes / $ms * 1000 / 1KB, 1)
+    }
+}
+
 function Measure-Run([string] $exe, [string] $mode, [string] $config) {
     $pattern = Start-Process -FilePath $Pattern -ArgumentList $mode -PassThru
     Start-Sleep -Seconds 2
@@ -78,12 +101,15 @@ function Measure-Run([string] $exe, [string] $mode, [string] $config) {
         $dwm.Refresh()
         $cpu = ($proc.TotalProcessorTime - $cpuBefore).TotalSeconds / $Seconds * 100
         $dwmCpu = ($dwm.TotalProcessorTime - $dwmCpuBefore).TotalSeconds / $Seconds * 100
+        $alloc = Get-AllocRates $config
         [pscustomobject]@{
             CpuPercent = [math]::Round($cpu, 1)
             GpuPercent = [math]::Round((Get-GpuAverage $samples $app.Id), 1)
             DwmCpuPercent = [math]::Round($dwmCpu, 1)
             DwmGpuPercent = [math]::Round((Get-GpuAverage $samples $dwm.Id), 1)
             WorkingSetMB = [math]::Round($proc.WorkingSet64 / 1MB)
+            AllocsPerSec = $alloc.AllocsPerSec
+            AllocKBPerSec = $alloc.AllocKBPerSec
         }
     } finally {
         Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
@@ -142,6 +168,7 @@ $results = foreach ($round in 1..$Rounds) {
                 CpuPercent = $run.CpuPercent; GpuPercent = $run.GpuPercent
                 DwmCpuPercent = $run.DwmCpuPercent; DwmGpuPercent = $run.DwmGpuPercent
                 WorkingSetMB = $run.WorkingSetMB
+                AllocsPerSec = $run.AllocsPerSec; AllocKBPerSec = $run.AllocKBPerSec
             }
         }
     }
@@ -156,5 +183,7 @@ $results | Group-Object Build, Mode | ForEach-Object {
         'GPU 3D %' = [math]::Round(($_.Group | Measure-Object GpuPercent -Average).Average, 1)
         'dwm CPU %' = [math]::Round(($_.Group | Measure-Object DwmCpuPercent -Average).Average, 1)
         'dwm GPU 3D %' = [math]::Round(($_.Group | Measure-Object DwmGpuPercent -Average).Average, 1)
+        'allocs/s' = [math]::Round(($_.Group | Measure-Object AllocsPerSec -Average).Average)
+        'alloc KB/s' = [math]::Round(($_.Group | Measure-Object AllocKBPerSec -Average).Average, 1)
     }
 } | Sort-Object Mode, Build | Format-Table -AutoSize
