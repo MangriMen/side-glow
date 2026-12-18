@@ -50,11 +50,7 @@ impl BarsDraft {
             .any(|planned| !planned.shown && planned.spec.has_bars(bus));
         BarsPlan {
             windows: self.windows,
-            wake: if unseen {
-                Some(Duration::ZERO)
-            } else {
-                self.wake
-            },
+            wake: unseen.then_some(Duration::ZERO).or(self.wake),
         }
     }
 }
@@ -153,10 +149,10 @@ impl BarsGlows {
 
 #[cfg(test)]
 mod tests {
-    use super::super::life::BARS_GRACE;
     use super::*;
     use crate::colors::ZoneKey;
     use crate::config::Edge;
+    use crate::ui::glow::bars::life::BARS_GRACE;
     use crate::ui::glow::bars::test_support::{manual, monitor_at};
     use std::collections::HashSet;
 

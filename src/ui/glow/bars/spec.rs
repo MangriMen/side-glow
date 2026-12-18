@@ -63,13 +63,7 @@ impl BarsGlowSpec {
         self.bars_now(bus)
             .iter()
             .map(|bar| {
-                let r = bar.rect;
-                let rect = PxRect {
-                    left: self.rect.left + r.left,
-                    top: self.rect.top + r.top,
-                    right: self.rect.left + r.right,
-                    bottom: self.rect.top + r.bottom,
-                };
+                let rect = bar.rect.translated(self.rect.left, self.rect.top);
                 (hover_key(self.source, bar.edge), rect)
             })
             .collect()
