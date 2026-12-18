@@ -149,15 +149,38 @@ struct PlannedWindow {
     shown: bool,
 }
 
-/// Colors published before the readers were set woke nobody, and a still picture
-/// publishes no more: look again for them.
-fn colors_came_unseen(windows: &[PlannedWindow], bus: &ColorBus) -> bool {
-    windows
-        .iter()
-        .any(|planned| !planned.shown && planned.spec.has_bars(bus))
+/// The windows of one pass as `BarsGlows::plan` decided them, before the bus knows who
+/// reads the colors of the bars. Only `set_readers` turns it into a plan that can be shown.
+pub struct BarsDraft {
+    windows: Vec<PlannedWindow>,
+    wake: Option<Duration>,
+    /// Sources whose colors of edges have to wake the UI.
+    readers: Vec<SourceId>,
 }
 
-/// The windows of one pass, decided by `BarsGlows::plan`.
+impl BarsDraft {
+    /// Tells the bus the sources whose colors of edges wake the UI from now on, which is
+    /// what shows their windows. Colors published before that woke nobody, and a still
+    /// picture publishes no more: if a hidden window has them now, the plan asks to look
+    /// again at once.
+    pub fn set_readers(self, bus: &ColorBus) -> BarsPlan {
+        bus.set_bars_readers(self.readers);
+        let unseen = self
+            .windows
+            .iter()
+            .any(|planned| !planned.shown && planned.spec.has_bars(bus));
+        BarsPlan {
+            windows: self.windows,
+            wake: if unseen {
+                Some(Duration::ZERO)
+            } else {
+                self.wake
+            },
+        }
+    }
+}
+
+/// The windows of one pass, ready to be shown.
 pub struct BarsPlan {
     windows: Vec<PlannedWindow>,
     /// When to look again for a window that waits out its grace.
@@ -181,9 +204,9 @@ impl BarsGlows {
     /// only while it handles an event of its own (a timer wake of the hidden settings
     /// window, which is where the grace ends, is none), and a hidden window costs a
     /// topmost one's direct flip nothing.
-    /// The sources with bars are told to the bus first: from then on the colors of their
-    /// edges wake the UI, which is what shows the window.
-    pub fn plan(&mut self, bus: &ColorBus, config: &Config, sources: &[MonitorInfo]) -> BarsPlan {
+    /// Reads the bus, does not change it: the readers it found are set by
+    /// `BarsDraft::set_readers`.
+    pub fn plan(&mut self, bus: &ColorBus, config: &Config, sources: &[MonitorInfo]) -> BarsDraft {
         self.plan_at(bus, config, sources, Instant::now())
     }
 
@@ -194,7 +217,7 @@ impl BarsGlows {
         config: &Config,
         sources: &[MonitorInfo],
         now: Instant,
-    ) -> BarsPlan {
+    ) -> BarsDraft {
         let mut seen = HashMap::new();
         let mut wake = None;
         let mut windows = Vec::new();
@@ -217,14 +240,14 @@ impl BarsGlows {
                 spec,
             });
         }
-        bus.set_bars_readers(readers);
-        if colors_came_unseen(&windows, bus) {
-            wake = Some(Duration::ZERO);
-        }
         // Whatever is left belongs to a source that is gone; dropped, the window closes.
         self.windows.clear();
         self.seen = seen;
-        BarsPlan { windows, wake }
+        BarsDraft {
+            windows,
+            wake,
+            readers,
+        }
     }
 
     pub fn show(
@@ -727,6 +750,17 @@ mod tests {
         config
     }
 
+    /// One pass as the app runs it: the plan, then its readers told to the bus.
+    fn pass(
+        glows: &mut BarsGlows,
+        bus: &ColorBus,
+        config: &Config,
+        sources: &[MonitorInfo],
+        now: Instant,
+    ) -> BarsPlan {
+        glows.plan_at(bus, config, sources, now).set_readers(bus)
+    }
+
     #[test]
     fn readers_are_sources_with_a_bar_or_a_shown_window() {
         let monitors = [monitor_at(-2560), monitor_at(0), monitor_at(2560)];
@@ -737,7 +771,7 @@ mod tests {
 
         // The manual bars are on every monitor; none has colors yet, so none is shown, but
         // all have to be told colors of their edges wake the UI.
-        let plan = glows.plan_at(&bus, &manual_config(), &monitors, t0);
+        let plan = pass(&mut glows, &bus, &manual_config(), &monitors, t0);
         assert_eq!(shown(&plan), [false; 3]);
         assert_eq!(plan.wake, None);
         assert_eq!(
@@ -745,7 +779,7 @@ mod tests {
             ids.iter().copied().collect::<HashSet<_>>()
         );
 
-        let plan = glows.plan_at(&bus, &Config::default(), &monitors, t0);
+        let plan = pass(&mut glows, &bus, &Config::default(), &monitors, t0);
         assert_eq!(shown(&plan), [false; 3]);
         assert_eq!(plan.wake, None);
         assert!(bus.bars_readers().is_empty());
@@ -756,27 +790,52 @@ mod tests {
         let monitors = [monitor_at(-2560), monitor_at(0), monitor_at(2560)];
         let bus = ColorBus::new(|| {});
         top_colors(&bus, &monitors[1]);
-        let plan = BarsGlows::default().plan_at(&bus, &manual_config(), &monitors, Instant::now());
+        let mut glows = BarsGlows::default();
+        let plan = pass(
+            &mut glows,
+            &bus,
+            &manual_config(),
+            &monitors,
+            Instant::now(),
+        );
         assert_eq!(shown(&plan), [false, true, false]);
         assert_eq!(plan.wake, None);
     }
 
     #[test]
-    fn colors_that_came_before_the_readers_ask_for_a_new_look() {
+    fn planning_alone_leaves_the_readers_alone() {
         let monitor = monitor_at(0);
         let bus = ColorBus::new(|| {});
-        let plan = BarsGlows::default().plan_at(
+        let draft = BarsGlows::default().plan_at(
             &bus,
             &manual_config(),
             std::slice::from_ref(&monitor),
             Instant::now(),
         );
-        assert!(!colors_came_unseen(&plan.windows, &bus));
+        assert!(bus.bars_readers().is_empty());
+        draft.set_readers(&bus);
+        assert_eq!(bus.bars_readers().len(), 1);
+    }
 
-        // In `plan` this race is between `has_bars` and `set_bars_readers`; this check is
-        // what turns it into `wake = Some(ZERO)`.
+    #[test]
+    fn colors_that_came_before_the_readers_ask_for_a_new_look() {
+        let monitor = monitor_at(0);
+        let sources = std::slice::from_ref(&monitor);
+        let bus = ColorBus::new(|| {});
+        let mut glows = BarsGlows::default();
+        let now = Instant::now();
+
+        // Nothing came in between: nothing to look for again.
+        let plan = pass(&mut glows, &bus, &manual_config(), sources, now);
+        assert_eq!((shown(&plan), plan.wake), (vec![false], None));
+
+        // The colors land after the plan saw none and before the readers were set: their
+        // wake-up went to nobody, so the plan has to ask for one itself.
+        let draft = glows.plan_at(&bus, &manual_config(), sources, now);
         top_colors(&bus, &monitor);
-        assert!(colors_came_unseen(&plan.windows, &bus));
+        let plan = draft.set_readers(&bus);
+        assert_eq!(shown(&plan), [false]);
+        assert_eq!(plan.wake, Some(Duration::ZERO));
     }
 
     #[test]
@@ -790,19 +849,19 @@ mod tests {
         let secs = |s| t0 + Duration::from_secs(s);
 
         top_colors(&bus, &monitor);
-        let plan = glows.plan_at(&bus, &config, sources, t0);
+        let plan = pass(&mut glows, &bus, &config, sources, t0);
         assert_eq!(shown(&plan), [true]);
         assert_eq!(plan.wake, None);
 
         bus.retain(|_| false);
-        let plan = glows.plan_at(&bus, &config, sources, secs(1));
+        let plan = pass(&mut glows, &bus, &config, sources, secs(1));
         assert_eq!(shown(&plan), [true]);
         assert_eq!(
             plan.wake,
             Some(BARS_GRACE.saturating_sub(Duration::from_secs(1)))
         );
 
-        let plan = glows.plan_at(&bus, &config, sources, t0 + BARS_GRACE);
+        let plan = pass(&mut glows, &bus, &config, sources, t0 + BARS_GRACE);
         assert_eq!(shown(&plan), [false]);
         assert_eq!(plan.wake, None);
         // Hidden, but the manual bars are still there to get colors for: still a reader.
@@ -821,10 +880,10 @@ mod tests {
 
         // A is seen at t0; at 1 s it has lost its colors and B has got its own (seen at 1 s).
         top_colors(&bus, &a);
-        glows.plan_at(&bus, &config, &sources, t0);
+        pass(&mut glows, &bus, &config, &sources, t0);
         bus.retain(|_| false);
         top_colors(&bus, &b);
-        let plan = glows.plan_at(&bus, &config, &sources, secs(1));
+        let plan = pass(&mut glows, &bus, &config, &sources, secs(1));
         assert_eq!(shown(&plan), [true, true]);
         assert_eq!(
             plan.wake,
@@ -833,7 +892,7 @@ mod tests {
 
         // At 2 s both wait: A has 1 s of the grace left, B has 2 s.
         bus.retain(|_| false);
-        let plan = glows.plan_at(&bus, &config, &sources, secs(2));
+        let plan = pass(&mut glows, &bus, &config, &sources, secs(2));
         assert_eq!(shown(&plan), [true, true]);
         assert_eq!(
             plan.wake,
@@ -852,16 +911,16 @@ mod tests {
         let secs = |s| t0 + Duration::from_secs(s);
 
         top_colors(&bus, &monitor);
-        let plan = glows.plan_at(&bus, &config, sources, t0);
+        let plan = pass(&mut glows, &bus, &config, sources, t0);
         assert_eq!(shown(&plan), [true]);
         bus.retain(|_| false);
 
-        let plan = glows.plan_at(&bus, &config, &[], secs(1));
+        let plan = pass(&mut glows, &bus, &config, &[], secs(1));
         assert!(shown(&plan).is_empty());
         assert!(bus.bars_readers().is_empty());
 
         // Back within the grace of the old time, but the grace went with the source.
-        let plan = glows.plan_at(&bus, &config, sources, secs(2));
+        let plan = pass(&mut glows, &bus, &config, sources, secs(2));
         assert_eq!(shown(&plan), [false]);
         assert_eq!(plan.wake, None);
     }

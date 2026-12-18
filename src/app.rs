@@ -258,7 +258,10 @@ impl SideGlowApp {
             .iter()
             .map(|o| GlowSpec::new(o, &self.config))
             .collect();
-        let bars_plan = self.bars_glows.plan(&self.bus, &self.config, &bars_sources);
+        let bars_plan = self
+            .bars_glows
+            .plan(&self.bus, &self.config, &bars_sources)
+            .set_readers(&self.bus);
         wake = [wake, bars_plan.wake].into_iter().flatten().min();
         // Before the windows are shown, so a new one starts in the right state.
         let mut watched: Vec<_> = specs
