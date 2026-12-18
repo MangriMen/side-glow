@@ -4,6 +4,7 @@ use crate::display::layout::{Insets, source_insets};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Changes smaller than this are not worth a repaint.
 const CHANGE_EPSILON: f32 = 1.0 / 2048.0;
@@ -15,6 +16,8 @@ pub struct ColorBus {
     wake: Box<dyn Fn() + Send + Sync>,
     slots: Mutex<HashMap<ZoneKey, Arc<[Rgb]>>>,
     bars: Mutex<HashMap<SourceId, SourceBars>>,
+    /// Counts the changes of `bars`, so the UI can tell they changed without comparing them.
+    bars_version: AtomicU64,
     /// Sources whose bars glow window exists: only the colors of these wake the UI.
     bars_readers: Mutex<HashSet<SourceId>>,
 }
@@ -33,6 +36,7 @@ impl ColorBus {
             wake: Box::new(wake),
             slots: Mutex::default(),
             bars: Mutex::default(),
+            bars_version: AtomicU64::new(0),
             bars_readers: Mutex::default(),
         }
     }
@@ -40,9 +44,23 @@ impl ColorBus {
     /// Publishes the bars used for the source monitor `source`; wakes the UI only when they
     /// changed, so the zone previews and the bars glow can follow them.
     pub fn publish_bars(&self, source: SourceId, bars: SourceBars) {
-        if self.bars.lock().insert(source, bars) != Some(bars) {
+        let changed = {
+            let mut all = self.bars.lock();
+            let changed = all.insert(source, bars) != Some(bars);
+            if changed {
+                // Under the lock: whoever reads the new version reads the new bars.
+                self.bars_version.fetch_add(1, Ordering::Relaxed);
+            }
+            changed
+        };
+        if changed {
             self.wake();
         }
+    }
+
+    /// Changes whenever the bars of any source do; read it before reading the bars.
+    pub fn bars_version(&self) -> u64 {
+        self.bars_version.load(Ordering::Relaxed)
     }
 
     pub fn bars(&self, source: SourceId) -> Option<SourceBars> {
@@ -61,7 +79,12 @@ impl ColorBus {
 
     /// Drops the bars of sources that no longer have a capture.
     pub fn retain_bars(&self, mut keep: impl FnMut(SourceId) -> bool) {
-        self.bars.lock().retain(|source, _| keep(*source));
+        let mut all = self.bars.lock();
+        let before = all.len();
+        all.retain(|source, _| keep(*source));
+        if all.len() != before {
+            self.bars_version.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// Sets the sources whose bars glow window is alive (shown, or about to be). Call it
@@ -172,6 +195,38 @@ mod tests {
         assert_eq!(bus.bars(one), Some(bars));
         bus.retain_bars(|source| source == two);
         assert!(bus.bars(one).is_none() && bus.bars(two).is_some());
+    }
+
+    #[test]
+    fn the_version_of_the_bars_moves_only_with_a_change() {
+        let bus = ColorBus::new(|| {});
+        let (one, two) = (SourceId::test(1), SourceId::test(2));
+        let bars = SourceBars {
+            insets: Insets::symmetric(100, 0),
+            frame: (1920, 1080),
+        };
+        let mut last = bus.bars_version();
+        let mut moved = |bus: &ColorBus| {
+            let now = bus.bars_version();
+            std::mem::replace(&mut last, now) != now
+        };
+
+        bus.publish_bars(one, bars);
+        assert!(moved(&bus), "new bars");
+        bus.publish_bars(one, bars);
+        assert!(!moved(&bus), "the same bars again");
+        bus.publish_bars(
+            one,
+            SourceBars {
+                insets: Insets::symmetric(0, 0),
+                ..bars
+            },
+        );
+        assert!(moved(&bus), "other bars");
+        bus.retain_bars(|_| true);
+        assert!(!moved(&bus), "nothing dropped");
+        bus.retain_bars(|source| source == two);
+        assert!(moved(&bus), "bars dropped");
     }
 
     /// A bus that counts its wake-ups.

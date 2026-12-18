@@ -48,25 +48,21 @@ impl BarsGlowSpec {
         bar_rects(size, bus.source_insets(self.source, &self.bars, size))
     }
 
-    /// Whether there is anything to draw: a bar, with the colors of its edge.
-    pub fn has_bars(&self, bus: &ColorBus) -> bool {
-        self.bars_now(bus)
-            .iter()
+    /// Whether there is anything to draw on `bars` (what `bars_now` gave): a bar with the
+    /// colors of its edge.
+    pub fn has_colors(&self, bars: &[BarRect], bus: &ColorBus) -> bool {
+        bars.iter()
             .any(|bar| bus.latest(ZoneKey::Bars(self.source, bar.edge)).is_some())
     }
 
-    /// The bars for the cursor watcher (when a bar fades): in desktop pixels.
-    pub fn hover_targets(&self, bus: &ColorBus) -> Vec<Target> {
-        if !self.look.fade_on_hover {
-            return Vec::new();
-        }
-        self.bars_now(bus)
-            .iter()
-            .map(|bar| {
-                let rect = bar.rect.translated(self.rect.left, self.rect.top);
-                (hover_key(self.source, bar.edge), rect)
-            })
-            .collect()
+    /// `bars` (what `bars_now` gave) for the cursor watcher, in desktop pixels; none unless
+    /// a bar fades under the cursor.
+    pub fn hover_targets<'a>(&'a self, bars: &'a [BarRect]) -> impl Iterator<Item = Target> + 'a {
+        let bars = if self.look.fade_on_hover { bars } else { &[] };
+        bars.iter().map(|bar| {
+            let rect = bar.rect.translated(self.rect.left, self.rect.top);
+            (hover_key(self.source, bar.edge), rect)
+        })
     }
 }
 
@@ -87,6 +83,14 @@ mod tests {
     use crate::display::test_support::Change;
     use crate::ui::glow::bars::test_support::{manual, monitor_at, spec_for};
 
+    fn has_bars(spec: &BarsGlowSpec, bus: &ColorBus) -> bool {
+        spec.has_colors(&spec.bars_now(bus), bus)
+    }
+
+    fn hover_targets(spec: &BarsGlowSpec, bus: &ColorBus) -> Vec<Target> {
+        spec.hover_targets(&spec.bars_now(bus)).collect()
+    }
+
     #[test]
     fn nothing_to_draw_until_the_edges_have_colors() {
         let monitor = monitor_at(-2560);
@@ -94,13 +98,13 @@ mod tests {
         let bus = ColorBus::new(|| {});
         // The bars are known (manual), their colors are not.
         assert_eq!(spec.bars_now(&bus).len(), 2);
-        assert!(!spec.has_bars(&bus));
+        assert!(!has_bars(&spec, &bus));
 
         bus.publish(ZoneKey::Bars(spec.source, Edge::Left), vec![[1.0; 3]]);
         // The left edge has colors, but there is no left bar.
-        assert!(!spec.has_bars(&bus));
+        assert!(!has_bars(&spec, &bus));
         bus.publish(ZoneKey::Bars(spec.source, Edge::Top), vec![[1.0; 3]]);
-        assert!(spec.has_bars(&bus));
+        assert!(has_bars(&spec, &bus));
     }
 
     #[test]
@@ -124,7 +128,7 @@ mod tests {
         let monitor = monitor_at(-2560);
         let spec = spec_for(&monitor, manual(10.0, 0.0));
         let bus = ColorBus::new(|| {});
-        let targets = spec.hover_targets(&bus);
+        let targets = hover_targets(&spec, &bus);
         assert_eq!(targets.len(), 2);
         let (_, top) = targets[0];
         assert_eq!((top.left, top.top, top.right), (-2560, 0, 0));
@@ -133,7 +137,7 @@ mod tests {
 
         let mut off = spec;
         off.look.fade_on_hover = false;
-        assert!(off.hover_targets(&bus).is_empty());
+        assert!(hover_targets(&off, &bus).is_empty());
     }
 
     #[test]
@@ -176,8 +180,8 @@ mod tests {
         bus.publish(ZoneKey::Bars(plain.source, Edge::Top), vec![[1.0; 3]]);
         config.bars_glow.cutout_enabled = true;
         let cut = BarsGlowSpec::new(&monitor, &config);
-        assert_eq!(cut.has_bars(&bus), plain.has_bars(&bus));
-        assert_eq!(cut.hover_targets(&bus), plain.hover_targets(&bus));
+        assert_eq!(has_bars(&cut, &bus), has_bars(&plain, &bus));
+        assert_eq!(hover_targets(&cut, &bus), hover_targets(&plain, &bus));
     }
 
     /// The spec of one monitor after `change` to the default config (30 fps).

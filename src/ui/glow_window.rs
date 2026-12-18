@@ -4,7 +4,7 @@ use super::glow::fade::{Fade, FadeStep};
 use super::glow::look::{GlowColors, GlowLook};
 use super::glow::repaint::Repaint;
 use super::glow_mesh::{MeshShape, glow_mesh};
-use super::hover::HoverReader;
+use super::hover::{HoverReader, Target};
 use super::overlay::{CaptureExclusion, OverlayState, overlay_builder};
 use crate::colors::ZoneKey;
 use crate::colors::bus::ColorBus;
@@ -88,6 +88,16 @@ impl GlowWindow {
             spec: Arc::new(spec),
             state: Arc::default(),
         }
+    }
+
+    pub fn key(&self) -> OutputKey {
+        self.spec.key
+    }
+
+    /// Where the cursor fades this glow: the whole window, when it fades at all.
+    pub fn hover_target(&self) -> Option<Target> {
+        let spec = &self.spec;
+        spec.look.fade_on_hover.then_some((spec.key.0, spec.rect))
     }
 
     /// Replaces the spec; returns whether anything changed.
