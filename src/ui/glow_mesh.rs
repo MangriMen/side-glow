@@ -7,6 +7,7 @@ use crate::colors::color::{BLACK_HI, BLACK_LO, light_alpha};
 use crate::config::{Edge, GlowMode};
 use crate::display::layout::SegmentLayout;
 use eframe::egui::{self, Mesh, Pos2, Rangef, Rect};
+use std::sync::Arc;
 
 /// Vertex columns across the glow depth; enough for a smooth falloff curve. Columns are
 /// spaced by `falloff_point`, not evenly, so this covers the whole monitor depth without
@@ -134,10 +135,11 @@ fn mix_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
     [0, 1, 2].map(|ch| egui::lerp(a[ch]..=b[ch], t))
 }
 
-/// Inserts `ALONG_SUBDIVISIONS - 1` linearly-interpolated points between each pair of
-/// adjacent anchors.
-fn densify_rows(anchors: &[(f32, Rgb)]) -> Vec<(f32, Rgb)> {
-    let mut rows = Vec::with_capacity((anchors.len() - 1) * ALONG_SUBDIVISIONS + 1);
+/// Fills `rows` with the anchors and `ALONG_SUBDIVISIONS - 1` linearly-interpolated points
+/// between each pair of adjacent anchors.
+fn densify_rows(anchors: &[(f32, Rgb)], rows: &mut Vec<(f32, Rgb)>) {
+    rows.clear();
+    rows.reserve((anchors.len() - 1) * ALONG_SUBDIVISIONS + 1);
     for pair in anchors.windows(2) {
         let (a0, c0) = pair[0];
         let (a1, c1) = pair[1];
@@ -148,30 +150,60 @@ fn densify_rows(anchors: &[(f32, Rgb)]) -> Vec<(f32, Rgb)> {
         }
     }
     rows.push(*anchors.last().expect("at least one row"));
-    rows
 }
 
-/// A grid of vertices: rows along the edge at (and between) the segment centers, columns
-/// across the glow depth following the falloff curve.
-pub fn glow_mesh(shape: &MeshShape, colors: &[Rgb], look: &MeshLook) -> Mesh {
-    let mut rows = build_rows(shape.along, colors);
-    let mut columns = build_columns(shape.spread);
-    let hole = cut_hole(shape, &mut rows, &mut columns);
-    let mut mesh = Mesh::default();
-    emit_vertices(&mut mesh, shape, &rows, &columns, look);
-    emit_triangles(&mut mesh, &rows, &columns, hole.as_ref());
-    mesh
+/// Builds glow meshes into the buffers of the previous call, so a glow redrawn every frame
+/// allocates nothing for its mesh. One per glow a window draws.
+///
+/// The mesh is a grid of vertices: rows along the edge at (and between) the segment
+/// centers, columns across the glow depth following the falloff curve.
+#[derive(Default)]
+pub struct MeshBuilder {
+    anchors: Vec<(f32, Rgb)>,
+    rows: Vec<(f32, Rgb)>,
+    columns: Vec<(f32, f32)>,
+    /// The last mesh built. egui drops its shapes once they are painted, so by the next
+    /// call this is the only reference left, and the vertices and indices are reused.
+    mesh: Arc<Mesh>,
 }
 
-/// Rows along the edge at (and between) the segment centers, the ends continued with the
-/// first and the last color.
-fn build_rows(along: (f32, f32), colors: &[Rgb]) -> Vec<(f32, Rgb)> {
+impl MeshBuilder {
+    pub fn build(&mut self, shape: &MeshShape, colors: &[Rgb], look: &MeshLook) -> Arc<Mesh> {
+        build_rows(shape.along, colors, &mut self.anchors, &mut self.rows);
+        build_columns(shape.spread, &mut self.columns);
+        let hole = cut_hole(shape, &mut self.rows, &mut self.columns);
+
+        // Still shared (the last one was not painted yet): a new one, the old is untouched.
+        if Arc::get_mut(&mut self.mesh).is_none() {
+            self.mesh = Arc::default();
+        }
+        let mesh = Arc::get_mut(&mut self.mesh).expect("a new mesh is not shared");
+        // Not `Mesh::clear`: it frees the vertices (egui 0.38.1).
+        mesh.vertices.clear();
+        mesh.indices.clear();
+        let (rows, columns) = (self.rows.len(), self.columns.len());
+        mesh.reserve_vertices(rows * columns);
+        mesh.reserve_triangles((rows - 1) * (columns - 1) * 2);
+        emit_vertices(mesh, shape, &self.rows, &self.columns, look);
+        emit_triangles(mesh, &self.rows, &self.columns, hole.as_ref());
+        self.mesh.clone()
+    }
+}
+
+/// Fills `rows` with the rows along the edge at (and between) the segment centers, the ends
+/// continued with the first and the last color. `anchors` is a scratch buffer.
+fn build_rows(
+    along: (f32, f32),
+    colors: &[Rgb],
+    anchors: &mut Vec<(f32, Rgb)>,
+    rows: &mut Vec<(f32, Rgb)>,
+) {
     let count = colors.len();
     let layout = SegmentLayout {
         source: (0.0, 1.0),
         target: along,
     };
-    let mut anchors: Vec<(f32, Rgb)> = Vec::with_capacity(count + 2);
+    anchors.clear();
     anchors.push((0.0, colors[0]));
     anchors.extend(
         colors
@@ -180,17 +212,19 @@ fn build_rows(along: (f32, f32), colors: &[Rgb]) -> Vec<(f32, Rgb)> {
             .map(|(i, &c)| (layout.target_center(i, count), c)),
     );
     anchors.push((1.0, colors[count - 1]));
-    densify_rows(&anchors)
+    densify_rows(anchors, rows);
 }
 
-/// Distance across the depth as a fraction, and the intensity there: the falloff curve, or
-/// two columns of full intensity for a flat glow.
-fn build_columns(spread: Option<f32>) -> Vec<(f32, f32)> {
+/// Fills `columns` with distances across the depth as fractions, and the intensity there:
+/// the falloff curve, or two columns of full intensity for a flat glow.
+fn build_columns(spread: Option<f32>, columns: &mut Vec<(f32, f32)>) {
+    columns.clear();
     match spread {
-        Some(spread) => (0..FALLOFF_COLUMNS)
-            .map(|col| falloff_point(col as f32 / (FALLOFF_COLUMNS - 1) as f32, spread))
-            .collect(),
-        None => vec![(0.0, 1.0), (1.0, 1.0)],
+        Some(spread) => columns.extend(
+            (0..FALLOFF_COLUMNS)
+                .map(|col| falloff_point(col as f32 / (FALLOFF_COLUMNS - 1) as f32, spread)),
+        ),
+        None => columns.extend([(0.0, 1.0), (1.0, 1.0)]),
     }
 }
 
@@ -329,6 +363,11 @@ mod tests {
         }
     }
 
+    /// A mesh from a builder of its own.
+    fn glow_mesh(shape: &MeshShape, colors: &[Rgb], look: &MeshLook) -> Mesh {
+        Arc::unwrap_or_clone(MeshBuilder::default().build(shape, colors, look))
+    }
+
     #[test]
     fn falloff_spans_the_depth_and_decays() {
         let spread = 0.1;
@@ -350,7 +389,9 @@ mod tests {
     #[test]
     fn densify_keeps_anchors_and_interpolates() {
         let anchors = [(0.0, [0.0; 3]), (1.0, [1.0, 0.5, 0.0])];
-        let rows = densify_rows(&anchors);
+        // What was in the buffer before goes.
+        let mut rows = vec![(0.5, [1.0; 3])];
+        densify_rows(&anchors, &mut rows);
         assert_eq!(rows.len(), ALONG_SUBDIVISIONS + 1);
         assert_eq!(rows[0], anchors[0]);
         assert_eq!(rows[ALONG_SUBDIVISIONS], anchors[1]);
@@ -906,5 +947,49 @@ mod tests {
                 ],
             },
         });
+    }
+
+    #[test]
+    fn a_reused_builder_builds_what_a_new_one_does() {
+        let hole = Some(sized(30.0, 25.0, 40.0, 20.0));
+        let five = [[0.2, 0.4, 0.6]; 5];
+        // Grids that grow, shrink, get cut and lose the cut, so stale rows, columns or
+        // vertices would show.
+        let cases: [(MeshShape, &[Rgb], GlowMode); 5] = [
+            (shape(Edge::Left), &COLORS, GlowMode::Overlay),
+            (bar(Edge::Top, hole), &COLORS, GlowMode::Overlay),
+            (shape(Edge::Bottom), &five, GlowMode::Dedicated),
+            (bar(Edge::Right, None), &COLORS[..1], GlowMode::Overlay),
+            (bar(Edge::Bottom, hole), &five, GlowMode::Overlay),
+        ];
+        let mut builder = MeshBuilder::default();
+        for (i, (shape, colors, backing)) in cases.iter().enumerate() {
+            let reused = builder.build(shape, colors, &look(*backing));
+            assert_eq!(
+                *reused,
+                glow_mesh(shape, colors, &look(*backing)),
+                "case {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_painted_mesh_gives_its_buffers_to_the_next_one() {
+        let mut builder = MeshBuilder::default();
+        let first = builder.build(&shape(Edge::Left), &COLORS, &look(GlowMode::Overlay));
+        let vertices = first.vertices.as_ptr();
+        drop(first);
+        let second = builder.build(&shape(Edge::Right), &COLORS, &look(GlowMode::Overlay));
+        assert_eq!(second.vertices.as_ptr(), vertices);
+    }
+
+    #[test]
+    fn a_mesh_still_held_is_left_alone() {
+        let mut builder = MeshBuilder::default();
+        let held = builder.build(&shape(Edge::Left), &COLORS, &look(GlowMode::Overlay));
+        let before = Mesh::clone(&held);
+        let next = builder.build(&bar(Edge::Top, None), &COLORS, &look(GlowMode::Overlay));
+        assert_eq!(*held, before);
+        assert!(!Arc::ptr_eq(&held, &next));
     }
 }
