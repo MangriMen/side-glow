@@ -41,7 +41,7 @@ impl CaptureBackend for WgcBackend {
             let plan = plan.lock();
             (plan.monitor.handle, plan.target_fps)
         };
-        let monitor = Monitor::from_raw_hmonitor(handle as *mut std::ffi::c_void);
+        let monitor = Monitor::from_raw_hmonitor(handle.0 as *mut std::ffi::c_void);
         let os_throttled = std::env::var_os(SOFT_THROTTLE_ENV).is_none()
             && GraphicsCaptureApi::is_minimum_update_interval_supported().unwrap_or(false);
         let interval = if os_throttled {

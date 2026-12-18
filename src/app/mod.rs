@@ -1,6 +1,5 @@
 mod reconcile;
 
-use crate::autostart;
 use crate::capture::{CaptureService, WgcBackend};
 use crate::colors::SourceId;
 use crate::colors::bus::ColorBus;
@@ -9,7 +8,8 @@ use crate::config::{Config, MonitorId, OutputKey};
 use crate::display::layout;
 use crate::display::{self, MonitorInfo};
 use crate::i18n::{self, Language};
-use crate::instance::Primary;
+use crate::platform::instance::Primary;
+use crate::platform::{self, autostart};
 use crate::ui::{
     BarsGlows, GlowSpec, GlowWindow, HoverTarget, HoverWatcher, PreviewSpec, SettingsAction,
     SettingsView, Tray, TrayCommand, ZonePreview, show_settings,
@@ -94,9 +94,13 @@ impl SideGlowApp {
         // eframe then creates it with the wrong builder and recreates it, which drops the
         // surfaces of every window (the settings window flashed white).
         let bus = Arc::new(ColorBus::new(wake_root(ctx)));
-        let monitors = display::enumerate_monitors();
+        let monitors = platform::monitors::enumerate();
         log::info!("monitors: {}", describe(&monitors));
-        let monitor_watcher = display::MonitorWatcher::start(monitors.clone(), wake_root(ctx));
+        let monitor_watcher = display::MonitorWatcher::start(
+            monitors.clone(),
+            platform::monitors::enumerate,
+            wake_root(ctx),
+        );
 
         Ok(Self {
             config,

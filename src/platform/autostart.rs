@@ -118,13 +118,7 @@ fn read_command() -> Option<String> {
     if status != ERROR_SUCCESS {
         return None;
     }
-    Some(until_nul(&buffer))
-}
-
-/// The text up to the first NUL, or the whole buffer if there is none.
-fn until_nul(buffer: &[u16]) -> String {
-    let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
-    String::from_utf16_lossy(&buffer[..len])
+    Some(super::wide::until_nul(&buffer))
 }
 
 /// Task Manager writes 12 bytes whose first byte is even (2, 6) for enabled and odd (3)
@@ -176,15 +170,5 @@ mod tests {
             assert_eq!(disabled_by_approved_flag(&data), disabled, "{first}");
         }
         assert!(!disabled_by_approved_flag(&[]));
-    }
-
-    #[test]
-    fn registry_text_ends_at_the_first_nul() {
-        let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
-        assert_eq!(until_nul(&wide("cmd\0")), "cmd");
-        assert_eq!(until_nul(&wide("ab\0cd")), "ab");
-        assert_eq!(until_nul(&wide("cmd")), "cmd");
-        assert_eq!(until_nul(&[]), "");
-        assert_eq!(until_nul(&[0]), "");
     }
 }

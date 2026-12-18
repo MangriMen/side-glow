@@ -1,12 +1,12 @@
 //! Physical monitor geometry and the mapping of capture zones onto neighbouring monitors.
 
-mod enumerate;
 pub mod layout;
+mod names;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod watch;
 
-pub use enumerate::enumerate_monitors;
+pub use names::disambiguate_names;
 pub use watch::MonitorWatcher;
 
 use crate::config::MonitorId;
@@ -71,11 +71,15 @@ impl PxRect {
     }
 }
 
+/// Raw `HMONITOR`. Only valid until the display configuration changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MonitorHandle(pub isize);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MonitorInfo {
     pub id: MonitorId,
-    /// Raw `HMONITOR`. Only valid until the display configuration changes.
-    pub handle: isize,
+    /// The monitor's handle, as Windows gave it.
+    pub handle: MonitorHandle,
     pub rect: PxRect,
     /// DPI scale factor (1.0 = 96 DPI).
     pub scale: f32,
@@ -87,7 +91,7 @@ impl MonitorInfo {
     /// is not enough, as Windows reuses handle values when the display configuration changes.
     /// Capture sessions and `SourceId` are keyed by it. A saved `MonitorId` is matched to a
     /// monitor with `MonitorId::matches` instead.
-    pub fn identity(&self) -> (isize, &str) {
+    pub fn identity(&self) -> (MonitorHandle, &str) {
         (self.handle, &self.id.device_path)
     }
 
@@ -117,7 +121,7 @@ mod tests {
         reused.id.device_path = "path-B".into();
         assert!(!a.is_same_monitor(&reused));
         let mut other_handle = a.clone();
-        other_handle.handle += 1;
+        other_handle.handle = MonitorHandle(a.handle.0 + 1);
         assert!(!a.is_same_monitor(&other_handle));
     }
 

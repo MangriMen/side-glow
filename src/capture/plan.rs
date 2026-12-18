@@ -153,7 +153,7 @@ mod tests {
                 device_name: format!(r"\\.\{name}"),
                 name: name.into(),
             },
-            handle: left as isize + 1,
+            handle: crate::display::MonitorHandle(left as isize + 1),
             rect: PxRect::new(left, 0, 1920, 1080),
             scale: 1.0,
             is_primary: primary,

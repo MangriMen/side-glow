@@ -1,7 +1,7 @@
 //! Fixtures shared by the tests of several modules.
 
 use super::layout::FrameRect;
-use super::{MonitorInfo, PxRect};
+use super::{MonitorHandle, MonitorInfo, PxRect};
 use crate::config::{Config, Edge, MonitorId, OutputConfig};
 
 /// A rectangle inside a frame from its left, top, right and bottom.
@@ -21,7 +21,7 @@ pub fn monitor(name: &str, rect: PxRect, primary: bool) -> MonitorInfo {
             device_name: format!(r"\\.\{name}"),
             name: name.into(),
         },
-        handle: rect.left as isize * 7 + rect.top as isize + 1,
+        handle: MonitorHandle(rect.left as isize * 7 + rect.top as isize + 1),
         rect,
         scale: 1.0,
         is_primary: primary,

@@ -14,8 +14,9 @@ use windows::core::w;
 pub enum Instance {
     /// This is the only instance.
     Primary(Primary),
-    /// Another instance is running and was asked to show its settings.
-    AlreadyRunning,
+    /// Another instance is running and was asked to show its settings; `Err` if asking
+    /// failed.
+    AlreadyRunning(windows::core::Result<()>),
 }
 
 pub struct Primary {
@@ -55,33 +56,23 @@ pub fn acquire() -> Instance {
         return Instance::Primary(Primary { show_event: None });
     }
     if existed {
-        ask_to_show_settings();
-        return Instance::AlreadyRunning;
+        return Instance::AlreadyRunning(ask_to_show_settings());
     }
     Instance::Primary(Primary { show_event })
 }
 
-/// The log belongs to the running instance, so a failure is shown in a message box: without
-/// it, the second start would silently do nothing.
-fn ask_to_show_settings() {
+fn ask_to_show_settings() -> windows::core::Result<()> {
     // The running instance is in the background; without this, Windows would keep its
     // settings window from taking focus. A failure only costs the focus.
     // SAFETY: no pointers involved.
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     // SAFETY: the name is a valid wide string; the handle is closed right after use.
-    let signaled = unsafe {
+    unsafe {
         OpenEventW(EVENT_MODIFY_STATE, false, w!(r"Local\SideGlow.Show")).and_then(|event| {
             let signaled = SetEvent(event);
             let _ = CloseHandle(event);
             signaled
         })
-    };
-    if let Err(err) = signaled {
-        crate::i18n::init();
-        crate::error_dialog::show(&crate::i18n::tr_args(
-            crate::i18n::Key::ErrorAlreadyRunning,
-            &[("error", &err)],
-        ));
     }
 }
 

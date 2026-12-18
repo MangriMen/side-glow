@@ -1,5 +1,6 @@
-use super::{MonitorInfo, PxRect};
+use super::wide::until_nul;
 use crate::config::MonitorId;
+use crate::display::{MonitorHandle, MonitorInfo, PxRect, disambiguate_names};
 use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
@@ -15,7 +16,7 @@ use windows::core::{BOOL, PCWSTR};
 ///
 /// Coordinates are physical pixels only because winit makes the process per-monitor DPI
 /// aware, so this must run after the event loop has been created.
-pub fn enumerate_monitors() -> Vec<MonitorInfo> {
+pub fn enumerate() -> Vec<MonitorInfo> {
     unsafe extern "system" fn collect(
         monitor: HMONITOR,
         _: HDC,
@@ -45,17 +46,6 @@ pub fn enumerate_monitors() -> Vec<MonitorInfo> {
     monitors
 }
 
-/// Identical models get the same friendly name; add the display number to tell them apart.
-fn disambiguate_names(monitors: &mut [MonitorInfo]) {
-    let names: Vec<String> = monitors.iter().map(|m| m.id.name.clone()).collect();
-    for monitor in monitors.iter_mut() {
-        if names.iter().filter(|n| **n == monitor.id.name).count() > 1 {
-            let number = monitor.id.device_name.trim_start_matches(r"\\.\");
-            monitor.id.name = format!("{} ({number})", monitor.id.name);
-        }
-    }
-}
-
 fn monitor_info(handle: HMONITOR) -> Option<MonitorInfo> {
     let mut info = MONITORINFOEXW {
         monitorInfo: MONITORINFO {
@@ -69,7 +59,7 @@ fn monitor_info(handle: HMONITOR) -> Option<MonitorInfo> {
         return None;
     }
     let rc = info.monitorInfo.rcMonitor;
-    let device_name = wide_to_string(&info.szDevice);
+    let device_name = until_nul(&info.szDevice);
 
     let (mut dpi_x, mut dpi_y) = (96, 96);
     if let Err(err) =
@@ -79,6 +69,9 @@ fn monitor_info(handle: HMONITOR) -> Option<MonitorInfo> {
     }
 
     let (device_path, device_string) = device_interface(&info.szDevice);
+    // The friendly name comes from the DisplayConfig API (QueryDisplayConfig), which
+    // windows-capture already wraps. The calls used here only give a generic description such
+    // as "Generic PnP Monitor", which stays the fallback.
     let name = windows_capture::monitor::Monitor::from_raw_hmonitor(handle.0)
         .name()
         .ok()
@@ -91,7 +84,7 @@ fn monitor_info(handle: HMONITOR) -> Option<MonitorInfo> {
             device_name,
             name,
         },
-        handle: handle.0 as isize,
+        handle: MonitorHandle(handle.0 as isize),
         rect: PxRect {
             left: rc.left,
             top: rc.top,
@@ -118,54 +111,8 @@ fn device_interface(adapter_device: &[u16]) -> (String, String) {
         )
     };
     if ok.as_bool() {
-        (
-            wide_to_string(&device.DeviceID),
-            wide_to_string(&device.DeviceString),
-        )
+        (until_nul(&device.DeviceID), until_nul(&device.DeviceString))
     } else {
         (String::new(), String::new())
-    }
-}
-
-fn wide_to_string(wide: &[u16]) -> String {
-    let len = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
-    String::from_utf16_lossy(&wide[..len])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn monitor(name: &str, device: &str) -> MonitorInfo {
-        MonitorInfo {
-            id: MonitorId {
-                device_path: String::new(),
-                device_name: device.into(),
-                name: name.into(),
-            },
-            handle: 0,
-            rect: PxRect::default(),
-            scale: 1.0,
-            is_primary: false,
-        }
-    }
-
-    #[test]
-    fn identical_names_get_the_display_number() {
-        let mut monitors = [
-            monitor("DELL U2720Q", r"\\.\DISPLAY1"),
-            monitor("DELL U2720Q", r"\\.\DISPLAY3"),
-            monitor("LG HDR 4K", r"\\.\DISPLAY2"),
-        ];
-        disambiguate_names(&mut monitors);
-        assert_eq!(monitors[0].id.name, "DELL U2720Q (DISPLAY1)");
-        assert_eq!(monitors[1].id.name, "DELL U2720Q (DISPLAY3)");
-        assert_eq!(monitors[2].id.name, "LG HDR 4K");
-    }
-
-    #[test]
-    fn wide_strings_stop_at_the_nul() {
-        assert_eq!(wide_to_string(&[72, 105, 0, 33]), "Hi");
-        assert_eq!(wide_to_string(&[72, 105]), "Hi");
     }
 }
