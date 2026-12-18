@@ -1,6 +1,7 @@
 //! Settings for black bars (letterbox/pillarbox) around the picture of a captured monitor.
 
-use super::{clamp_range, clamp_to, pretty_f32};
+use super::pretty_f32;
+use super::ranges::{clamp_range, clamp_to};
 use serde::{Deserialize, Serialize};
 
 /// Brightness (0..=255, the largest of R, G and B) up to which a pixel counts as black.

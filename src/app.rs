@@ -2,7 +2,7 @@ use crate::autostart;
 use crate::capture::{CaptureService, WgcBackend, add_bars_zones, plan_sources};
 use crate::colors::bus::ColorBus;
 use crate::colors::{SourceId, ZoneKey};
-use crate::config::store::ConfigStore;
+use crate::config::store::{ConfigStore, LoadedConfig};
 use crate::config::{Config, MonitorId, OutputKey};
 use crate::display::layout::{self, ResolvedOutput};
 use crate::display::{self, MonitorInfo};
@@ -66,7 +66,7 @@ impl SideGlowApp {
             autostart::refresh_path();
         }
         // Before the tray, so its menu is in the chosen language from the start.
-        let (store, config) = ConfigStore::load();
+        let LoadedConfig { store, config } = ConfigStore::load();
         i18n::set(config.language);
         let tray = Tray::new(icon, wake_root(ctx))?;
         // Starting SideGlow again opens the settings, like a click on the tray icon.
