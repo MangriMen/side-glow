@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
 ### Added
 
 - Russian interface: the settings window, hover texts, tray menu, the layers over the monitors
@@ -22,9 +24,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on every monitor and set in percent of the monitor, where the glow is not drawn, so the
   subtitles of a player stay readable. Draw it on the scheme of the bars, drag it or its sides to
   move or resize it, or use the sliders.
-- Groundwork for the glow on the black bars of a monitor: with `bars_glow.enabled = true` in the
-  config (no setting in the window yet, nothing is drawn yet) the four edges of the picture of
-  every captured monitor are sampled, also on a monitor that has no outputs.
 - "Forget" button for the outputs of monitors that are no longer connected, also with the automatic layout.
 - "Hide glow from screenshots" setting (on by default); turn it off to capture the glow.
 - "Black is transparent" setting (on by default): Overlay glows fade out where the captured color
@@ -58,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The help of "Black bars" says that only the segments of a glow facing a bar are affected.
 - "Hide capture zones from screenshots" setting (on by default), separate from the one for the glow.
 - Only one SideGlow runs at a time; starting it again opens the settings of the running one.
+  If that fails (for example, the running one was started as administrator), a message box
+  says so.
 - "Start with Windows" in the settings.
 - Tray items "Open config folder" and "Open log", and a tooltip that shows the pause.
 - Panics are written to the log with a backtrace and shown in a message box. The log of the
@@ -97,7 +98,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Changing the FPS restarts the capture once, after the last change; a capture that fails to
   start is retried with growing pauses and logged once.
 - Duplicated outputs no longer flicker; a new manual output takes a free edge.
-- Stopping a capture no longer blocks the interface.
+- Starting or stopping a capture no longer blocks the interface, even when the graphics
+  driver hangs (for example during a GPU reset).
+- A capture that ends by itself (for example after a driver reset) is started again,
+  with growing pauses after repeated failures; one that hangs on the way out is left to stop in
+  the background.
+- The config file is flushed to disk before it replaces the old one, so a power loss right
+  after a save can't leave it empty.
 
 ## [0.1.1] - 2026-10-02
 
@@ -142,6 +149,7 @@ First release.
 - Mach banding next to bright objects: the glow mesh is subdivided and interpolated in
   linear light.
 
-[Unreleased]: https://github.com/MangriMen/side-glow/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/MangriMen/side-glow/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/MangriMen/side-glow/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/MangriMen/side-glow/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/MangriMen/side-glow/releases/tag/v0.1.0
