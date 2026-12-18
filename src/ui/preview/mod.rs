@@ -10,6 +10,7 @@ mod spec;
 pub use spec::PreviewSpec;
 
 use super::overlay::{CaptureExclusion, OverlayState, overlay_builder};
+use crate::colors::SourceId;
 use eframe::egui;
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -27,6 +28,10 @@ impl ZonePreview {
         };
         preview.state.lock().raise_to_top();
         preview
+    }
+
+    pub fn source(&self) -> SourceId {
+        self.spec.source
     }
 
     /// A changed layer is put back above the other overlays: a window made after this one

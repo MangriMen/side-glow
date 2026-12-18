@@ -9,6 +9,6 @@ pub mod sampler;
 mod session;
 mod wgc;
 
-pub use plan::{add_bars_zones, bars_zones, plan_sources, zone_geometry};
+pub use plan::{SourcePlan, add_bars_zones, bars_zones, plan_sources, zone_geometry};
 pub use session::{CaptureService, SessionStatus};
 pub use wgc::WgcBackend;

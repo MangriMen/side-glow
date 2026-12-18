@@ -1,18 +1,21 @@
+mod reconcile;
+
 use crate::autostart;
-use crate::capture::{CaptureService, WgcBackend, add_bars_zones, plan_sources};
+use crate::capture::{CaptureService, WgcBackend};
+use crate::colors::SourceId;
 use crate::colors::bus::ColorBus;
-use crate::colors::{SourceId, ZoneKey};
 use crate::config::store::{ConfigStore, LoadedConfig};
 use crate::config::{Config, MonitorId, OutputKey};
-use crate::display::layout::{self, ResolvedOutput};
+use crate::display::layout;
 use crate::display::{self, MonitorInfo};
 use crate::i18n::{self, Language};
 use crate::instance::Primary;
 use crate::ui::{
-    BarsGlows, GlowSpec, GlowWindow, HoverWatcher, PreviewSpec, SettingsAction, SettingsView, Tray,
-    TrayCommand, ZonePreview, show_settings,
+    BarsGlows, GlowSpec, GlowWindow, HoverTarget, HoverWatcher, PreviewSpec, SettingsAction,
+    SettingsView, Tray, TrayCommand, ZonePreview, show_settings,
 };
 use eframe::egui::{self, ViewportCommand, ViewportId};
+use reconcile::{Desired, LastInputs};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,14 +36,20 @@ pub struct SideGlowApp {
     monitors: Vec<MonitorInfo>,
     monitor_watcher: display::MonitorWatcher,
     layout_inputs: Option<LayoutInputs>,
-    outputs: Vec<ResolvedOutput>,
+    /// What `desired` was worked out from.
+    reconciled: LastInputs,
+    desired: Desired,
     bus: Arc<ColorBus>,
     capture: CaptureService,
-    glows: HashMap<OutputKey, GlowWindow>,
+    /// In the order of the active outputs.
+    glows: Vec<GlowWindow>,
     /// Where the cursor is, for the glows that fade under it.
     hover: HoverWatcher,
+    /// What `hover` watches; kept to be filled again in every pass.
+    watched: Vec<HoverTarget>,
     bars_glows: BarsGlows,
-    previews: HashMap<SourceId, ZonePreview>,
+    /// One per source monitor with a preview layer.
+    previews: Vec<ZonePreview>,
     tray: Tray,
     /// The language the tray and the window title are worded in; `None` before the first pass.
     shown_language: Option<Language>,
@@ -93,13 +102,15 @@ impl SideGlowApp {
             monitors,
             monitor_watcher,
             layout_inputs: None,
-            outputs: Vec::new(),
+            reconciled: LastInputs::default(),
+            desired: Desired::default(),
             capture: CaptureService::new(WgcBackend::new(bus.clone())),
             bus,
-            glows: HashMap::new(),
+            glows: Vec::new(),
             hover: HoverWatcher::new(wake_root(ctx)),
+            watched: Vec::new(),
             bars_glows: BarsGlows::default(),
-            previews: HashMap::new(),
+            previews: Vec::new(),
             tray,
             shown_language: None,
             show_settings: false,
@@ -226,76 +237,50 @@ impl SideGlowApp {
         self.layout_inputs = Some(inputs);
     }
 
-    /// Resolves the outputs and brings capture sessions and windows in line with them.
-    /// Returns when this needs to run again for a pending capture restart.
-    fn sync_outputs(&mut self, ctx: &egui::Context) -> Option<Duration> {
-        self.outputs = layout::resolve(&self.config, &self.monitors);
-        let active: &[ResolvedOutput] = if self.paused { &[] } else { &self.outputs };
-
-        let capture = &self.config.capture;
-        let mut plans = plan_sources(active, capture.target_fps, capture.sample_stride);
-        // Monitors captured for what is drawn on them, not only for the outputs.
-        let bars_sources = if self.paused {
-            Vec::new()
-        } else {
-            layout::bars_sources(&self.config, &self.monitors, active)
-        };
-        add_bars_zones(&mut plans, &bars_sources, capture);
-        let mut wake = self.capture.sync(&plans);
-        let bars_ids: Vec<SourceId> = bars_sources.iter().map(SourceId::of).collect();
-        let active_sources: Vec<SourceId> =
-            active.iter().map(|o| SourceId::of(&o.source)).collect();
-        self.bus.retain(|key| match key {
-            ZoneKey::Output(key) => active.iter().any(|o| o.key == key),
-            ZoneKey::Bars(source, _) => bars_ids.contains(&source),
-        });
-        self.bus
-            .retain_bars(|source| active_sources.contains(&source) || bars_ids.contains(&source));
-
-        // Windows that are not shown in this pass are closed by egui.
-        let mut glows = HashMap::with_capacity(active.len());
-        let specs: Vec<GlowSpec> = active
-            .iter()
-            .map(|o| GlowSpec::new(o, &self.config))
-            .collect();
-        let bars_plan = self
-            .bars_glows
-            .plan(&self.bus, &self.config, &bars_sources)
-            .set_readers(&self.bus);
-        wake = [wake, bars_plan.wake].into_iter().flatten().min();
-        // Before the windows are shown, so a new one starts in the right state.
-        let mut watched: Vec<_> = specs
-            .iter()
-            .filter(|s| s.look.fade_on_hover)
-            .map(|s| (s.key.0, s.rect))
-            .collect();
-        watched.extend(bars_plan.hover_targets(&self.bus));
-        self.hover.set_targets(&watched);
-        let reader = self.hover.reader();
-        self.bars_glows.show(ctx, &self.bus, bars_plan, &reader);
-        for spec in specs {
-            let key = spec.key;
-            let window = match self.glows.remove(&key) {
-                Some(mut window) => {
-                    if window.set_spec(spec) {
-                        window.request_repaint(ctx);
-                    }
-                    window
-                }
-                None => GlowWindow::new(spec),
-            };
-            window.show(ctx, &self.bus, &reader);
-            glows.insert(key, window);
+    /// Works out the outputs, the capture plans and the specs of the windows again, when
+    /// anything they depend on changed since the last time (see `LastInputs`). Most passes
+    /// are for new colors and change none of it.
+    fn reconcile(&mut self, ctx: &egui::Context) {
+        // Read before the bars are: a change in between is seen in the next pass.
+        let bars_version = self.bus.bars_version();
+        if !self
+            .reconciled
+            .changed(&self.config, &self.monitors, self.paused, bars_version)
+        {
+            return;
         }
-        self.glows = glows;
+        let desired = Desired::new(&self.config, &self.monitors, self.paused);
+
+        // A window left out is not shown in the next pass, and egui closes it.
+        let mut glows: HashMap<OutputKey, GlowWindow> =
+            self.glows.drain(..).map(|w| (w.key(), w)).collect();
+        self.glows = desired
+            .active()
+            .iter()
+            .map(|output| {
+                let spec = GlowSpec::new(output, &self.config);
+                match glows.remove(&spec.key) {
+                    Some(mut window) => {
+                        if window.set_spec(spec) {
+                            window.request_repaint(ctx);
+                        }
+                        window
+                    }
+                    None => GlowWindow::new(spec),
+                }
+            })
+            .collect();
+        self.bars_glows
+            .set_sources(&self.config, &desired.bars_sources);
 
         // One preview layer per source monitor, whatever the number of its outputs.
         // A monitor captured only for the glow on its bars has one too. What exists depends on
         // the settings only, not on what the capture found: a window can be created only in
-        // a pass of this kind.
-        let mut previews = HashMap::new();
+        // a pass of root.
+        let mut previews: HashMap<SourceId, ZonePreview> =
+            self.previews.drain(..).map(|p| (p.source(), p)).collect();
         if self.config.show_zone_preview {
-            for group in layout::preview_groups(active, &bars_sources) {
+            for group in layout::preview_groups(desired.active(), &desired.bars_sources) {
                 let id = SourceId::of(group.source);
                 let insets = self.bus.source_insets(
                     id,
@@ -303,7 +288,7 @@ impl SideGlowApp {
                     group.source.rect.size_u32(),
                 );
                 let spec = PreviewSpec::new(&group, insets, &self.config);
-                let preview = match self.previews.remove(&id) {
+                let preview = match previews.remove(&id) {
                     Some(mut preview) => {
                         if preview.set_spec(spec) {
                             preview.request_repaint(ctx);
@@ -312,12 +297,44 @@ impl SideGlowApp {
                     }
                     None => ZonePreview::new(spec),
                 };
-                preview.show(ctx);
-                previews.insert(id, preview);
+                self.previews.push(preview);
             }
         }
-        self.previews = previews;
+        self.desired = desired;
+    }
 
+    /// Brings the capture sessions and the windows in line with the outputs, and shows the
+    /// windows: eframe closes an immediate window that a pass of root does not show.
+    /// Returns when this needs to run again for a pending capture restart or a bars glow
+    /// that waits out its grace.
+    fn sync_outputs(&mut self, ctx: &egui::Context) -> Option<Duration> {
+        self.reconcile(ctx);
+        let desired = &self.desired;
+
+        let mut wake = self.capture.sync(&desired.plans);
+        // Every pass: a late frame can put back what a stopped capture published.
+        self.bus.retain(|key| desired.keeps(key));
+        self.bus.retain_bars(|source| desired.keeps_bars(source));
+
+        let draft = self.bars_glows.plan(&self.bus);
+        let bars_plan = self.bars_glows.set_readers(draft, &self.bus);
+        wake = [wake, bars_plan.wake].into_iter().flatten().min();
+        // Before the windows are shown, so a new one starts in the right state.
+        self.watched.clear();
+        self.watched
+            .extend(self.glows.iter().filter_map(GlowWindow::hover_target));
+        self.watched
+            .extend(self.bars_glows.hover_targets(&bars_plan));
+        self.hover.set_targets(&self.watched);
+
+        let reader = self.hover.reader();
+        self.bars_glows.show(ctx, &self.bus, &bars_plan, &reader);
+        for window in &self.glows {
+            window.show(ctx, &self.bus, &reader);
+        }
+        for preview in &self.previews {
+            preview.show(ctx);
+        }
         wake
     }
 }
@@ -361,7 +378,7 @@ impl eframe::App for SideGlowApp {
                     &mut SettingsView {
                         config: &mut self.config,
                         monitors: &self.monitors,
-                        outputs: &self.outputs,
+                        outputs: &self.desired.outputs,
                         status: &status,
                         bus: &self.bus,
                         paused: self.paused,

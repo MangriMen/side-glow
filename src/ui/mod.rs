@@ -15,7 +15,7 @@ mod tray;
 pub use fonts::install as install_fonts;
 pub use glow::bars::BarsGlows;
 pub use glow_window::{GlowSpec, GlowWindow};
-pub use hover::HoverWatcher;
+pub use hover::{HoverWatcher, Target as HoverTarget};
 pub use preview::{PreviewSpec, ZonePreview};
 pub use settings::{SettingsAction, SettingsView, show as show_settings};
 pub use tray::{Tray, TrayCommand};

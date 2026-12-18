@@ -7,6 +7,7 @@ use crate::colors::SourceId;
 use crate::colors::bus::ColorBus;
 use crate::config::Config;
 use crate::display::MonitorInfo;
+use crate::display::layout::BarRect;
 use crate::ui::hover::{HoverReader, Target};
 use eframe::egui;
 use std::collections::HashMap;
@@ -14,45 +15,34 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The windows of all sources, and what decides how long each lives.
+///
+/// Every source with a bars glow has its window all the time, hidden when there is nothing
+/// to draw: eframe can create a window only while it handles an event of its own (a timer
+/// wake of the hidden settings window, which is where the grace ends, is none), and a hidden
+/// window costs a topmost one's direct flip nothing.
 #[derive(Default)]
 pub struct BarsGlows {
-    windows: HashMap<SourceId, BarsGlowWindow>,
+    /// One per source, in the order of the sources.
+    windows: Vec<BarsGlowWindow>,
     /// When each source last had bars to draw (see `window_life`).
     seen: HashMap<SourceId, Instant>,
 }
 
-/// A window of one pass.
+/// A window of one pass, in the order of `BarsGlows::windows`.
 struct PlannedWindow {
-    spec: BarsGlowSpec,
-    window: Option<BarsGlowWindow>,
+    /// What `bars_now` gave in this pass.
+    bars: Vec<BarRect>,
     shown: bool,
 }
 
 /// The windows of one pass as `BarsGlows::plan` decided them, before the bus knows who
-/// reads the colors of the bars. Only `set_readers` turns it into a plan that can be shown.
+/// reads the colors of the bars. Only `BarsGlows::set_readers` turns it into a plan that can
+/// be shown.
 pub struct BarsDraft {
     windows: Vec<PlannedWindow>,
     wake: Option<Duration>,
     /// Sources whose colors of edges have to wake the UI.
     readers: Vec<SourceId>,
-}
-
-impl BarsDraft {
-    /// Tells the bus the sources whose colors of edges wake the UI from now on, which is
-    /// what shows their windows. Colors published before that woke nobody, and a still
-    /// picture publishes no more: if a hidden window has them now, the plan asks to look
-    /// again at once.
-    pub fn set_readers(self, bus: &ColorBus) -> BarsPlan {
-        bus.set_bars_readers(self.readers);
-        let unseen = self
-            .windows
-            .iter()
-            .any(|planned| !planned.shown && planned.spec.has_bars(bus));
-        BarsPlan {
-            windows: self.windows,
-            wake: unseen.then_some(Duration::ZERO).or(self.wake),
-        }
-    }
 }
 
 /// The windows of one pass, ready to be shown.
@@ -62,62 +52,69 @@ pub struct BarsPlan {
     pub wake: Option<Duration>,
 }
 
-impl BarsPlan {
-    /// Where the cursor matters for the bars of the shown windows.
-    pub fn hover_targets(&self, bus: &ColorBus) -> Vec<Target> {
-        self.windows
-            .iter()
-            .filter(|planned| planned.shown)
-            .flat_map(|planned| planned.spec.hover_targets(bus))
-            .collect()
-    }
-}
-
 impl BarsGlows {
-    /// Decides which sources are shown in this pass. Every source with a bars glow has its
-    /// window all the time, hidden when there is nothing to draw: eframe can create a window
-    /// only while it handles an event of its own (a timer wake of the hidden settings
-    /// window, which is where the grace ends, is none), and a hidden window costs a
-    /// topmost one's direct flip nothing.
-    /// Reads the bus, does not change it: the readers it found are set by
-    /// `BarsDraft::set_readers`.
-    pub fn plan(&mut self, bus: &ColorBus, config: &Config, sources: &[MonitorInfo]) -> BarsDraft {
-        self.plan_at(bus, config, sources, Instant::now())
+    /// Makes the windows those of `sources` with `config`: kept for a source that stays, new
+    /// for one that came; the window of a source that is gone is dropped, which closes it.
+    /// Only when the config or the sources changed: the specs are rebuilt here, not in
+    /// every pass.
+    pub fn set_sources(&mut self, config: &Config, sources: &[MonitorInfo]) {
+        let mut old: HashMap<SourceId, BarsGlowWindow> = self
+            .windows
+            .drain(..)
+            .map(|window| (window.spec().source, window))
+            .collect();
+        self.windows = sources
+            .iter()
+            .map(|monitor| {
+                let spec = BarsGlowSpec::new(monitor, config);
+                match old.remove(&spec.source) {
+                    Some(mut window) => {
+                        window.set_spec(spec);
+                        window
+                    }
+                    None => BarsGlowWindow::new(spec),
+                }
+            })
+            .collect();
+        let windows = &self.windows;
+        self.seen
+            .retain(|id, _| windows.iter().any(|w| w.spec().source == *id));
+    }
+
+    /// Decides which windows are shown in this pass.
+    /// Reads the bus, does not change it: the readers it found are set by `set_readers`.
+    pub fn plan(&mut self, bus: &ColorBus) -> BarsDraft {
+        self.plan_at(bus, Instant::now())
     }
 
     /// `plan` at a given time, so that the grace can be tested.
-    fn plan_at(
-        &mut self,
-        bus: &ColorBus,
-        config: &Config,
-        sources: &[MonitorInfo],
-        now: Instant,
-    ) -> BarsDraft {
-        let mut seen = HashMap::new();
+    fn plan_at(&mut self, bus: &ColorBus, now: Instant) -> BarsDraft {
         let mut wake = None;
-        let mut windows = Vec::new();
+        let mut windows = Vec::with_capacity(self.windows.len());
         let mut readers = Vec::new();
-        for monitor in sources {
-            let spec = BarsGlowSpec::new(monitor, config);
+        for window in &self.windows {
+            let spec = window.spec();
             let id = spec.source;
-            let life = window_life(spec.has_bars(bus), self.seen.get(&id).copied(), now);
+            let bars = spec.bars_now(bus);
+            let life = window_life(
+                spec.has_colors(&bars, bus),
+                self.seen.get(&id).copied(),
+                now,
+            );
             wake = [wake, life.wake_in].into_iter().flatten().min();
-            if let Some(last) = life.last_seen {
-                seen.insert(id, last);
-            }
+            match life.last_seen {
+                Some(last) => self.seen.insert(id, last),
+                None => self.seen.remove(&id),
+            };
             // A bar without the colors of its edge yet has to wake the UI to get its window.
-            if life.show || !spec.bars_now(bus).is_empty() {
+            if life.show || !bars.is_empty() {
                 readers.push(id);
             }
             windows.push(PlannedWindow {
-                window: self.windows.remove(&id),
+                bars,
                 shown: life.show,
-                spec,
             });
         }
-        // Whatever is left belongs to a source that is gone; dropped, the window closes.
-        self.windows.clear();
-        self.seen = seen;
         BarsDraft {
             windows,
             wake,
@@ -125,24 +122,44 @@ impl BarsGlows {
         }
     }
 
+    /// Tells the bus the sources whose colors of edges wake the UI from now on, which is
+    /// what shows their windows. Colors published before that woke nobody, and a still
+    /// picture publishes no more: if a hidden window has them now, the plan asks to look
+    /// again at once.
+    pub fn set_readers(&self, draft: BarsDraft, bus: &ColorBus) -> BarsPlan {
+        bus.set_bars_readers(draft.readers);
+        let unseen = self
+            .windows
+            .iter()
+            .zip(&draft.windows)
+            .any(|(window, planned)| {
+                !planned.shown && window.spec().has_colors(&planned.bars, bus)
+            });
+        BarsPlan {
+            windows: draft.windows,
+            wake: unseen.then_some(Duration::ZERO).or(draft.wake),
+        }
+    }
+
+    /// Where the cursor matters for the bars of the shown windows.
+    pub fn hover_targets<'a>(&'a self, plan: &'a BarsPlan) -> impl Iterator<Item = Target> + 'a {
+        self.windows
+            .iter()
+            .zip(&plan.windows)
+            .filter(|(_, planned)| planned.shown)
+            .flat_map(|(window, planned)| window.spec().hover_targets(&planned.bars))
+    }
+
     pub fn show(
-        &mut self,
+        &self,
         ctx: &egui::Context,
         bus: &Arc<ColorBus>,
-        plan: BarsPlan,
+        plan: &BarsPlan,
         hover: &HoverReader,
     ) {
-        for planned in plan.windows {
-            let id = planned.spec.source;
-            let window = match planned.window {
-                Some(mut window) => {
-                    window.set_spec(planned.spec);
-                    window
-                }
-                None => BarsGlowWindow::new(planned.spec),
-            };
-            window.show(ctx, bus, hover, planned.shown);
-            self.windows.insert(id, window);
+        debug_assert_eq!(self.windows.len(), plan.windows.len());
+        for (window, planned) in self.windows.iter().zip(&plan.windows) {
+            window.show(ctx, bus, hover, planned.shown, &planned.bars);
         }
     }
 }
@@ -171,7 +188,8 @@ mod tests {
         config
     }
 
-    /// One pass as the app runs it: the plan, then its readers told to the bus.
+    /// One pass as the app runs it: the sources (a no-op when they are the same), the plan,
+    /// then its readers told to the bus.
     fn pass(
         glows: &mut BarsGlows,
         bus: &ColorBus,
@@ -179,7 +197,35 @@ mod tests {
         sources: &[MonitorInfo],
         now: Instant,
     ) -> BarsPlan {
-        glows.plan_at(bus, config, sources, now).set_readers(bus)
+        glows.set_sources(config, sources);
+        let draft = glows.plan_at(bus, now);
+        glows.set_readers(draft, bus)
+    }
+
+    fn sources_of(glows: &BarsGlows) -> Vec<SourceId> {
+        glows.windows.iter().map(|w| w.spec().source).collect()
+    }
+
+    #[test]
+    fn windows_follow_the_sources_and_keep_their_state() {
+        let (a, b, c) = (monitor_at(-2560), monitor_at(0), monitor_at(2560));
+        let config = manual_config();
+        let mut glows = BarsGlows::default();
+        glows.set_sources(&config, &[a.clone(), b.clone()]);
+        let kept = glows.windows[1].identity();
+
+        glows.set_sources(&config, &[b.clone(), c]);
+        assert_eq!(sources_of(&glows)[0], SourceId::of(&b));
+        assert_eq!(sources_of(&glows).len(), 2);
+        // The window of `b` is the same one, moved to the front.
+        assert_eq!(glows.windows[0].identity(), kept);
+
+        // A new config reaches the windows that stay.
+        let mut other = config.clone();
+        other.bars_glow.opacity = 0.25;
+        glows.set_sources(&other, std::slice::from_ref(&b));
+        assert_eq!(glows.windows[0].spec().look.opacity, 0.25);
+        assert_eq!(glows.windows[0].identity(), kept);
     }
 
     #[test]
@@ -227,14 +273,11 @@ mod tests {
     fn planning_alone_leaves_the_readers_alone() {
         let monitor = monitor_at(0);
         let bus = ColorBus::new(|| {});
-        let draft = BarsGlows::default().plan_at(
-            &bus,
-            &manual_config(),
-            std::slice::from_ref(&monitor),
-            Instant::now(),
-        );
+        let mut glows = BarsGlows::default();
+        glows.set_sources(&manual_config(), std::slice::from_ref(&monitor));
+        let draft = glows.plan_at(&bus, Instant::now());
         assert!(bus.bars_readers().is_empty());
-        draft.set_readers(&bus);
+        glows.set_readers(draft, &bus);
         assert_eq!(bus.bars_readers().len(), 1);
     }
 
@@ -252,9 +295,9 @@ mod tests {
 
         // The colors land after the plan saw none and before the readers were set: their
         // wake-up went to nobody, so the plan has to ask for one itself.
-        let draft = glows.plan_at(&bus, &manual_config(), sources, now);
+        let draft = glows.plan_at(&bus, now);
         top_colors(&bus, &monitor);
-        let plan = draft.set_readers(&bus);
+        let plan = glows.set_readers(draft, &bus);
         assert_eq!(shown(&plan), [false]);
         assert_eq!(plan.wake, Some(Duration::ZERO));
     }

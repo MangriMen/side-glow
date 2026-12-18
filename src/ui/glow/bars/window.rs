@@ -4,6 +4,7 @@ use super::spec::{BarsGlowSpec, hover_key};
 use crate::colors::ZoneKey;
 use crate::colors::bus::ColorBus;
 use crate::config::{Edge, GlowMode};
+use crate::display::layout::BarRect;
 use crate::ui::geometry::{cutout_in_window, rect_in_window};
 use crate::ui::glow::fade::{Fade, FadeStep};
 use crate::ui::glow::look::GlowColors;
@@ -42,7 +43,17 @@ impl BarsGlowWindow {
         }
     }
 
-    /// Replaces the spec. The window is drawn in this pass anyway; no wake-up of the
+    pub fn spec(&self) -> &BarsGlowSpec {
+        &self.spec
+    }
+
+    /// Tells the window apart from a new one for the same source.
+    #[cfg(test)]
+    pub(super) fn identity(&self) -> *const () {
+        Arc::as_ptr(&self.state).cast()
+    }
+
+    /// Replaces the spec. The window is drawn in the next pass anyway; no wake-up of the
     /// viewport (see `ColorBus::publish`).
     pub fn set_spec(&mut self, spec: BarsGlowSpec) {
         if *self.spec != spec {
@@ -50,13 +61,15 @@ impl BarsGlowWindow {
         }
     }
 
-    /// An immediate viewport, as `GlowWindow::show` (same workaround).
+    /// An immediate viewport, as `GlowWindow::show` (same workaround). `bars`: what
+    /// `bars_now` gave in this pass.
     pub fn show(
         &self,
         ctx: &egui::Context,
         bus: &Arc<ColorBus>,
         hover: &HoverReader,
         visible: bool,
+        bars: &[BarRect],
     ) {
         let spec = self.spec.clone();
         let state = self.state.clone();
@@ -65,7 +78,7 @@ impl BarsGlowWindow {
         let builder = overlay_builder(&spec.title, spec.rect, spec.scale, true);
         let id = ViewportId::from_hash_of(("sideglow-bars", spec.source.raw()));
         ctx.show_viewport_immediate(id, builder, move |ui, _| {
-            render(ui, &spec, &mut state.lock(), &bus, &hover, visible);
+            render(ui, &spec, &mut state.lock(), &bus, &hover, visible, bars);
         });
     }
 }
@@ -77,6 +90,7 @@ fn render(
     bus: &ColorBus,
     hover: &HoverReader,
     visible: bool,
+    bars: &[BarRect],
 ) {
     let ctx = ui.ctx().clone();
     state.overlay.set_suspended(!visible);
@@ -98,7 +112,6 @@ fn render(
 
     let now = ctx.input(|i| i.time);
     let window = ui.max_rect();
-    let bars = spec.bars_now(bus);
     let (mut animating, mut fading) = (false, false);
 
     for edge in Edge::ALL {
