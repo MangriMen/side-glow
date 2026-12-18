@@ -60,6 +60,9 @@ const HEALTHY_RUN: Duration = Duration::from_secs(30);
 const ENDING_RECHECK: Duration = Duration::from_millis(100);
 /// A session that is still ending after this long is left to stop in the background.
 const ENDING_TIMEOUT: Duration = Duration::from_secs(2);
+/// A start that hasn't finished after this long is left to stop in the background, and
+/// the session is started anew later, as after a failed start.
+const START_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn retry_delay(failures: u32) -> Duration {
     ERROR_RETRY_DELAY
@@ -86,9 +89,8 @@ struct Session {
     name: String,
     plan: Arc<Mutex<Arc<SourcePlan>>>,
     control: Option<Box<dyn SessionControl>>,
-    /// The result of a start in progress (see [`CaptureBackend`]); never together with
-    /// `control`.
-    starting: Option<Receiver<StartResult>>,
+    /// A start in progress; never together with `control`.
+    starting: Option<PendingStart>,
     /// Set to the reason by the running capture when it ends by itself. A new one for every
     /// start, so a capture that is being stopped can't mark the next one.
     ended: Arc<OnceLock<String>>,
@@ -106,6 +108,13 @@ struct Session {
     /// Failed or too short runs in a row; drives the retry delay.
     failures: u32,
     started_at: Option<Instant>,
+}
+
+/// A start running on its own thread (see [`CaptureBackend`]).
+struct PendingStart {
+    result: Receiver<StartResult>,
+    /// When it counts as stuck (see [`START_TIMEOUT`]).
+    deadline: Instant,
 }
 
 /// Wakes the UI when dropped: after the start thread sent its result, or when it panicked
@@ -131,7 +140,10 @@ fn spawn_start(
     let (backend, plan, ended) = (backend.clone(), plan.clone(), ended.clone());
     let wake = WakeOnDrop(wake.clone());
     let start = move || {
+        // Locals drop in reverse order, also when the start panics: the channel closes
+        // before the UI is woken, so it sees the end either way.
         let _wake = wake;
+        let sender = sender;
         let result = backend.start(&plan, fps, &ended);
         // Nobody takes it only if the stopper could not start its thread.
         if let Err(mpsc::SendError(Ok(started))) = sender.send(result) {
@@ -161,9 +173,9 @@ impl Stopper {
     }
 
     /// Stops a session that is still starting, once it has started.
-    fn stop_when_started(&mut self, name: String, start: Receiver<StartResult>) {
+    fn stop_when_started(&mut self, name: String, start: PendingStart) {
         self.spawn(move || {
-            if let Ok(Ok(started)) = start.recv() {
+            if let Ok(Ok(started)) = start.result.recv() {
                 stop_logged(&name, started.control);
             }
         });
@@ -262,7 +274,7 @@ impl CaptureService {
                 }
             }
 
-            session.take_start(now);
+            session.take_start(&mut self.stopper, now);
             if let Some(control) = session.control.take_if(|c| c.is_finished()) {
                 let error = control
                     .wait()
@@ -362,11 +374,16 @@ impl Session {
         }
     }
 
-    /// When `sync` must look at this session again: for a pending start, or to notice the
-    /// end of a capture that said it is ending by itself while its thread still runs.
+    /// When `sync` must look at this session again: for a pending start, to give up on a
+    /// stuck one, or to notice the end of a capture that said it is ending by itself while
+    /// its thread still runs.
     fn next_wake(&self, now: Instant) -> Option<Instant> {
         let recheck = self.is_ending().then_some(now + ENDING_RECHECK);
-        self.restart_at.into_iter().chain(recheck).min()
+        let deadline = self.starting.as_ref().map(|s| s.deadline);
+        [self.restart_at, recheck, deadline]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// The capture said it is ending by itself, and its thread hasn't ended yet.
@@ -404,18 +421,29 @@ impl Session {
         self.ending_since = None;
         self.started_fps = self.plan.lock().target_fps;
         match spawn_start(backend, wake, &self.plan, self.started_fps, &self.ended) {
-            Ok(result) => self.starting = Some(result),
+            Ok(result) => {
+                self.starting = Some(PendingStart {
+                    result,
+                    deadline: now + START_TIMEOUT,
+                });
+            }
             Err(error) => self.start_failed(error, now),
         }
     }
 
-    /// Takes the result of a start, once it has finished.
-    fn take_start(&mut self, now: Instant) {
+    /// Takes the result of a start, once it has finished, or gives up on a stuck one.
+    fn take_start(&mut self, stopper: &mut Stopper, now: Instant) {
         let Some(start) = &self.starting else {
             return;
         };
-        let result = match start.try_recv() {
+        let result = match start.result.try_recv() {
             Ok(result) => result,
+            Err(TryRecvError::Empty) if now >= start.deadline => {
+                // Stuck creating its device (a GPU reset can do that): let it stop in
+                // the background, and try again with a new one.
+                self.stop(stopper);
+                Err("the capture did not start".to_owned())
+            }
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Err("the capture start failed".to_owned()),
         };
@@ -895,9 +923,10 @@ mod tests {
     fn sync_does_not_wait_for_a_slow_start() {
         let mut h = Harness::new(true);
         h.hold_starts(true);
-        assert_eq!(h.sync_once(0, Some(30)), None);
+        // It asks for a look when the start would count as stuck.
+        assert_eq!(h.sync_once(0, Some(30)), Some(10_000));
         assert_eq!(h.status(), SessionStatus::Starting);
-        assert_eq!(h.sync_once(100, Some(30)), None);
+        assert_eq!(h.sync_once(100, Some(30)), Some(9_900));
         assert_eq!(h.status(), SessionStatus::Starting);
 
         h.hold_starts(false);
@@ -913,12 +942,32 @@ mod tests {
         h.sync(0, Some(30));
         h.fail_starts(None);
         h.hold_starts(true);
-        assert_eq!(h.sync_once(3000, Some(30)), None);
+        h.sync_once(3000, Some(30));
         assert_eq!(h.status(), failed("no device"));
 
         h.hold_starts(false);
         h.sync(3100, Some(30));
         assert_eq!(h.status(), SessionStatus::Running);
+    }
+
+    #[test]
+    fn a_start_that_does_not_finish_is_given_up_and_tried_again() {
+        let mut h = Harness::new(true);
+        h.hold_starts(true);
+        h.sync_once(0, Some(30));
+        assert_eq!(h.sync_once(9_999, Some(30)), Some(16));
+        assert_eq!(h.status(), SessionStatus::Starting);
+        assert_eq!(h.sync_once(10_000, Some(30)), Some(3000));
+        assert_eq!(h.status(), failed("the capture did not start"));
+
+        // The stuck start is stopped once it finishes after all.
+        h.hold_starts(false);
+        h.settle();
+        assert!(h.session(0).stopped());
+
+        assert_eq!(h.sync(13_000, Some(30)), None);
+        assert_eq!(h.status(), SessionStatus::Running);
+        assert_eq!(h.started(), 2);
     }
 
     #[test]
