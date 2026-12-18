@@ -147,3 +147,5 @@ For the architecture, the benchmark and the release procedure, see
 ## License
 
 [MIT](LICENSE)
+
+Ambilight is a trademark of TP Vision. SideGlow is not affiliated with or endorsed by Philips.
