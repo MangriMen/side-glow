@@ -1,7 +1,7 @@
 //! The list of outputs and the editor of a single output.
 
-use super::SettingsAction;
-use super::widgets::{
+use crate::ui::settings::SettingsAction;
+use crate::ui::settings::widgets::{
     backing_label, combo, edge_label, mapping_label, monitor_combo, on_off_label, override_slider,
     use_global_label,
 };

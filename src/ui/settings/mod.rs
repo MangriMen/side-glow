@@ -2,7 +2,7 @@
 
 mod bars_preview;
 mod monitor_map;
-mod outputs;
+mod sections;
 mod widgets;
 
 use crate::capture::SessionStatus;
@@ -21,7 +21,7 @@ use crate::i18n::{Key, Language, tr, tr_args};
 use bars_preview::{SourceScheme, bars_preview};
 use eframe::egui::{self, Color32, Sense};
 use monitor_map::monitor_map;
-use outputs::outputs_section;
+use sections::outputs::outputs_section;
 use widgets::{backing_label, bars_mode_label, combo, slider};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
