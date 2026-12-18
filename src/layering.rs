@@ -35,7 +35,8 @@ fn pure_modules_use_no_platform_or_ui() {
     for dir in ["config", "colors", "display"] {
         rust_files(&src.join(dir), &mut files);
     }
-    // Capture is pure but for its adapters, so a new file there is checked by default.
+    // Capture is checked too, except the files that talk to D3D or the capture crate (wgc,
+    // handler, sampler), so a new file there is checked by default.
     let mut capture = Vec::new();
     rust_files(&src.join("capture"), &mut capture);
     files.extend(capture.into_iter().filter(|file| {

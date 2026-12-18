@@ -9,9 +9,9 @@ use crate::display::layout::SegmentLayout;
 use eframe::egui::{self, Mesh, Pos2, Rangef, Rect};
 use std::sync::Arc;
 
-/// Vertex columns across the glow depth; enough for a smooth falloff curve. Columns are
-/// spaced by `falloff_point`, not evenly, so this covers the whole monitor depth without
-/// visible banding near the edge, where the curve bends fastest.
+/// Vertex columns across the glow's depth; enough for a smooth falloff curve. Columns are
+/// spaced by `falloff_point`, not evenly: denser near the anchored edge, where the curve
+/// bends fastest, so there is no visible banding there.
 const FALLOFF_COLUMNS: usize = 24;
 
 /// Where a glow is and how it runs.
@@ -111,7 +111,7 @@ pub struct MeshLook {
 
 /// Point along the glow's depth axis and its intensity there, following the illumination
 /// a flat surface gets from a line source standing `spread` away from it (fraction of the
-/// monitor's size): a Lorentzian `1 / (1 + (x/spread)^2)`, with no cutoff — it just keeps
+/// depth of the glow's rect): a Lorentzian `1 / (1 + (x/spread)^2)`, with no cutoff — it just keeps
 /// decaying. `t` in `0..=1` is remapped through `x = spread * tan(θ)`, so `weight = cos²θ`
 /// exactly, and the substitution itself concentrates points near the edge, where the curve
 /// bends fastest, without a separate density table.
@@ -279,11 +279,9 @@ impl GridFrame {
     /// The point `along` the edge (a fraction) and `dist` points away from the anchored side.
     fn point(&self, along: f32, dist: f32) -> Pos2 {
         let a = egui::lerp(self.span.min..=self.span.max, along);
-        let d = if self.anchor.is_far() {
-            self.depth.max - dist
-        } else {
-            self.depth.min + dist
-        };
+        let d = self
+            .anchor
+            .inset_from((self.depth.min, self.depth.max), dist);
         let (x, y) = self.anchor.to_xy(a, d);
         egui::pos2(x, y)
     }

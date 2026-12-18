@@ -18,7 +18,7 @@ pub type Target = (u64, PxRect);
 
 /// Keys of the targets the cursor is on. Rectangles include their left and top edges and
 /// exclude the right and bottom ones, so two touching monitors never both claim the cursor.
-pub fn hovered(cursor: (i32, i32), targets: &[Target]) -> HashSet<u64> {
+fn hovered(cursor: (i32, i32), targets: &[Target]) -> HashSet<u64> {
     let (x, y) = cursor;
     targets
         .iter()

@@ -68,7 +68,7 @@ pub fn max_inset(size: u32) -> u32 {
 
 /// The bars known without a capture: only manual ones, as the detected bars live in the
 /// capture session.
-pub fn static_insets(bars: &BlackBarsConfig, width: u32, height: u32) -> Insets {
+fn static_insets(bars: &BlackBarsConfig, width: u32, height: u32) -> Insets {
     match bars.mode {
         BlackBarsMode::Manual => Insets::from_manual(width, height, &bars.manual),
         BlackBarsMode::Off | BlackBarsMode::Auto => Insets::default(),

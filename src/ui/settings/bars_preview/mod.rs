@@ -6,9 +6,10 @@ mod layout;
 use crate::config::{BlackBarsConfig, BlackBarsMode, Cutout, Edge};
 use crate::display::layout::{FrameRect, Insets, content_rect};
 use crate::i18n::{Key, tr, tr_args};
+use crate::ui::geometry::rect_in_window;
 use cutout::cutout_editor;
 use eframe::egui::{self, Align2, Color32, FontId, Painter, Rect, Sense, Shape, Stroke};
-use layout::{bar_area, min_size_line, picture_rect, scheme_size};
+use layout::{bar_area, min_size_line, scheme_size};
 
 const BAR_FILL: Color32 = Color32::from_rgb(14, 14, 14);
 const BAR_TEXT: Color32 = Color32::from_rgb(200, 200, 200);
@@ -54,7 +55,7 @@ fn scheme(
     let (response, painter) =
         ui.allocate_painter(egui::vec2(ui.available_width(), size.y), Sense::hover());
     let frame = Rect::from_center_size(response.rect.center(), size);
-    let picture = picture_rect(frame, width, content);
+    let picture = rect_in_window(frame, (width, height), content.to_px());
 
     let has_bars = content != FrameRect::whole(width, height);
     paint_monitor(ui.visuals(), &painter, frame, picture, has_bars);

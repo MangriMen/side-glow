@@ -12,7 +12,6 @@ const MIN_LABELED_BAR: u32 = 14;
 /// The picture and the bars around it, in pixels of the monitor (its top left is the origin).
 #[derive(Debug, PartialEq)]
 pub(super) struct PictureLayout {
-    /// The picture without the bars.
     pub picture: PxRect,
     /// Whether anything is cut off around the picture.
     pub has_bars: bool,

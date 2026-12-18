@@ -6,6 +6,7 @@ use crate::display::MonitorInfo;
 use crate::display::layout::ResolvedOutput;
 use crate::i18n::{Key, tr};
 use crate::ui::settings::monitor_map::monitor_map;
+use crate::ui::settings::widgets::checkbox;
 use eframe::egui;
 
 pub fn monitors_section(
@@ -16,15 +17,28 @@ pub fn monitors_section(
     bus: &ColorBus,
 ) {
     monitor_map(ui, config, monitors, outputs, bus);
-    ui.checkbox(&mut config.auto_layout, tr(Key::AutoLayout))
-        .on_hover_text(tr(Key::HelpAutoLayout));
-    ui.checkbox(&mut config.show_zone_preview, tr(Key::ShowZonePreview))
-        .on_hover_text(tr(Key::HelpZonePreview));
-    ui.checkbox(&mut config.hide_from_capture, tr(Key::HideFromCapture))
-        .on_hover_text(tr(Key::HelpHideFromCapture));
-    ui.checkbox(
+    checkbox(
+        ui,
+        &mut config.auto_layout,
+        tr(Key::AutoLayout),
+        tr(Key::HelpAutoLayout),
+    );
+    checkbox(
+        ui,
+        &mut config.show_zone_preview,
+        tr(Key::ShowZonePreview),
+        tr(Key::HelpZonePreview),
+    );
+    checkbox(
+        ui,
+        &mut config.hide_from_capture,
+        tr(Key::HideFromCapture),
+        tr(Key::HelpHideFromCapture),
+    );
+    checkbox(
+        ui,
         &mut config.hide_preview_from_capture,
         tr(Key::HidePreviewFromCapture),
-    )
-    .on_hover_text(tr(Key::HelpHidePreviewFromCapture));
+        tr(Key::HelpHidePreviewFromCapture),
+    );
 }

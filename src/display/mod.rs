@@ -101,6 +101,11 @@ impl MonitorInfo {
     }
 }
 
+/// The primary monitor, else the first one.
+pub fn primary_or_first(monitors: &[MonitorInfo]) -> Option<&MonitorInfo> {
+    monitors.iter().find(|m| m.is_primary).or(monitors.first())
+}
+
 #[cfg(test)]
 mod tests {
     use super::test_support::monitor;

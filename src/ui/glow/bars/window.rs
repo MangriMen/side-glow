@@ -96,13 +96,14 @@ fn render(
 ) {
     let ctx = ui.ctx().clone();
     state.overlay.set_suspended(!visible);
-    // Click-through, and not to take the focus of a player when it appears.
     state.overlay.update(
         &ctx,
         &spec.title,
         spec.rect,
         CaptureExclusion::Required,
+        // no_activate: not to take the focus of a player when it appears.
         true,
+        // passthrough
         true,
     );
 
@@ -118,8 +119,7 @@ fn render(
 
     for edge in Edge::ALL {
         let edge_state = &mut state.edges[edge.index()];
-        // No bar, or no colors of its edge yet (`None`: a still screen sends none): nothing
-        // to draw, and what was smoothed is stale by the time it comes back.
+        // No bar, or no colors of its edge yet (a still screen sends none): reset, as above.
         let drawn = bars
             .iter()
             .find(|b| b.edge == edge)
@@ -132,11 +132,15 @@ fn render(
 
         animating |= edge_state.colors.step(&colors, &spec.look, now);
 
-        let hovered = spec.look.fade_on_hover && hover.is_hovered(hover_key(spec.source, edge));
         let FadeStep {
             fade,
             fading: edge_fading,
-        } = edge_state.fade.step(now, hovered, spec.look.fade_ms);
+        } = edge_state.fade.step(
+            now,
+            spec.look.fade_on_hover,
+            hover.is_hovered(hover_key(spec.source, edge)),
+            spec.look.fade_ms,
+        );
         fading |= edge_fading;
         if fade <= 0.0 {
             continue;

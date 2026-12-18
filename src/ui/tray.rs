@@ -1,3 +1,5 @@
+//! The tray icon and its menu; menu events are queued as `TrayCommand`s for the UI pass.
+
 use crate::i18n::{Key, tr};
 use anyhow::{Context as _, Result};
 use std::cell::Cell;
@@ -82,7 +84,7 @@ impl Tray {
                 OPEN_CONFIG_ID | OPEN_LOG_ID => {
                     if let Some(dir) = crate::config::store::app_dir() {
                         open_in_explorer(&if event.id.as_ref() == OPEN_LOG_ID {
-                            dir.join("sideglow.log")
+                            dir.join(crate::logging::LOG_FILE)
                         } else {
                             dir
                         });

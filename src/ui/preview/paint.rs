@@ -8,11 +8,13 @@ use crate::i18n::{Key, tr};
 use crate::ui::geometry::{cutout_in_window, rect_in_window};
 use eframe::egui::{self, Color32, Rect, Stroke, StrokeKind, vec2};
 
-/// Areas sampled for the glow of an output.
+/// The areas sampled for the glow of an output.
 const ZONE_COLOR: Color32 = Color32::from_rgb(255, 70, 70);
+/// The outline of the picture, without the bars.
 const CONTENT_COLOR: Color32 = Color32::from_rgb(0, 220, 255);
-/// The edges of the picture sampled for the glow on the bars, and where that glow lies.
+/// The edges of the picture sampled for the glow on the bars, and the bars with that glow.
 const SAMPLING_COLOR: Color32 = Color32::from_rgb(255, 190, 40);
+/// The area of the bars kept free of the glow.
 const CUTOUT_COLOR: Color32 = Color32::from_rgb(235, 235, 235);
 
 fn mark_color(mark: Mark) -> Color32 {

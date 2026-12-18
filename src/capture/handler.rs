@@ -18,6 +18,11 @@ use windows_capture::graphics_capture_api::InternalCaptureControl;
 /// when the OS already delivers at about the requested rate.
 const EARLY_TOLERANCE: u32 = 8;
 
+/// The time between frames at `fps` (at least 1).
+pub(super) fn frame_interval(fps: u32) -> Duration {
+    Duration::from_secs(1) / fps.max(1)
+}
+
 /// Accepts frames at no more than a given rate, on a fixed time grid, so the accepted rate
 /// doesn't depend on when a frame happens to arrive within its slot.
 #[derive(Debug, Default)]
@@ -314,7 +319,7 @@ impl ZoneCapture {
         // without that support, and while the FPS setting differs from the session's (the
         // interval is fixed per session and a changed value restarts it after a delay).
         let limited = !self.os_throttled || plan.target_fps != self.session_fps;
-        let interval = Duration::from_secs(1) / plan.target_fps.max(1);
+        let interval = frame_interval(plan.target_fps);
 
         let texture = FrameTexture::new(frame.as_raw_texture())?;
         let mut state = self.shared.state.lock();
@@ -409,7 +414,7 @@ mod tests {
     /// returns how many `FrameLimiter` accepts out of `count`.
     fn accepted(period_us: u64, jitter_us: &[i64], count: u64, fps: u32) -> u64 {
         let start = Instant::now();
-        let interval = Duration::from_secs(1) / fps;
+        let interval = frame_interval(fps);
         let mut limiter = FrameLimiter::default();
         (0..count)
             .filter(|&i| {

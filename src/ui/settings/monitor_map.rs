@@ -97,6 +97,11 @@ const MONITOR_GAP: f32 = 1.5;
 /// How thick, in points, the strip of an output's colors is.
 const STRIP_THICKNESS: f32 = 5.0;
 
+/// The virtual desktop: the rectangle around all monitors, `None` without any.
+fn desktop_bounds(monitors: &[MonitorInfo]) -> Option<PxRect> {
+    monitors.iter().map(|m| m.rect).reduce(PxRect::union)
+}
+
 /// Where the virtual desktop lands on the map: its bounding box scaled to fit the map area
 /// and centered in it.
 #[derive(Clone, Copy, Debug)]
@@ -104,11 +109,6 @@ struct MapView {
     bounds: PxRect,
     scale: f32,
     offset: egui::Pos2,
-}
-
-/// The virtual desktop: the rectangle around all monitors, `None` without any.
-fn desktop_bounds(monitors: &[MonitorInfo]) -> Option<PxRect> {
-    monitors.iter().map(|m| m.rect).reduce(PxRect::union)
 }
 
 impl MapView {
@@ -172,11 +172,8 @@ fn edge_strip(rect: Rect, edge: Edge, a: f32, b: f32, thickness: f32) -> Rect {
     let ranges = (rect.x_range(), rect.y_range());
     let (span, depth) = (edge.along(ranges), edge.across(ranges));
     let at = |t: f32| egui::lerp(span.min..=span.max, t);
-    let across = if edge.is_far() {
-        Rangef::new(depth.max - thickness, depth.max)
-    } else {
-        Rangef::new(depth.min, depth.min + thickness)
-    };
+    let (near, far) = edge.band((depth.min, depth.max), thickness);
+    let across = Rangef::new(near, far);
     let (x, y) = edge.to_xy(Rangef::new(at(a), at(b)), across);
     Rect::from_x_y_ranges(x, y)
 }

@@ -3,7 +3,7 @@
 
 use super::SegmentLayout;
 use crate::config::{BlackBarsConfig, BlackBarsMode, Config, OutputConfig, OutputKey};
-use crate::display::MonitorInfo;
+use crate::display::{MonitorInfo, primary_or_first};
 use std::collections::HashSet;
 
 /// Monitors captured by the auto layout: the configured ones, or the primary monitor.
@@ -15,12 +15,7 @@ pub fn source_monitors<'a>(config: &Config, monitors: &'a [MonitorInfo]) -> Vec<
     if !configured.is_empty() {
         return configured;
     }
-    monitors
-        .iter()
-        .find(|m| m.is_primary)
-        .or(monitors.first())
-        .into_iter()
-        .collect()
+    primary_or_first(monitors).into_iter().collect()
 }
 
 /// Monitors that need a capture session, besides those of the outputs, for what is drawn on

@@ -12,19 +12,23 @@ pub fn capture_section(ui: &mut egui::Ui, capture: &mut CaptureConfig) {
         SEGMENTS_RANGE,
         tr(Key::Segments),
         tr(Key::HelpZones),
+        "",
     );
-    ui.add(
-        egui::Slider::new(&mut capture.zone_depth_px, ZONE_DEPTH_RANGE)
-            .text(tr(Key::SamplingDepth))
-            .suffix(tr(Key::UnitPx)),
-    )
-    .on_hover_text(tr(Key::HelpZoneDepth));
+    slider(
+        ui,
+        &mut capture.zone_depth_px,
+        ZONE_DEPTH_RANGE,
+        tr(Key::SamplingDepth),
+        tr(Key::HelpZoneDepth),
+        tr(Key::UnitPx),
+    );
     slider(
         ui,
         &mut capture.target_fps,
         FPS_RANGE,
         tr(Key::CaptureFps),
         tr(Key::HelpFps),
+        "",
     );
     slider(
         ui,
@@ -32,5 +36,6 @@ pub fn capture_section(ui: &mut egui::Ui, capture: &mut CaptureConfig) {
         STRIDE_RANGE,
         tr(Key::SampleStride),
         tr(Key::HelpStride),
+        "",
     );
 }

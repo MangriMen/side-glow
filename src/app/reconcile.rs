@@ -60,7 +60,7 @@ impl Desired {
         let outputs = layout::resolve(config, monitors);
         let active: &[ResolvedOutput] = if paused { &[] } else { &outputs };
         let capture = &config.capture;
-        let mut plans = plan_sources(active, capture.target_fps, capture.sample_stride);
+        let mut plans = plan_sources(active, capture);
         let bars_sources = if paused {
             Vec::new()
         } else {

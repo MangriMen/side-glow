@@ -3,14 +3,15 @@
 use super::pretty_f32;
 use super::ranges::{clamp_range, clamp_to};
 use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
 
 /// Brightness (0..=255, the largest of R, G and B) up to which a pixel counts as black.
-pub const BARS_THRESHOLD_RANGE: std::ops::RangeInclusive<u32> = 0..=64;
+pub const BARS_THRESHOLD_RANGE: RangeInclusive<u32> = 0..=64;
 /// Bars thinner than this, in percent of the frame size, are ignored.
-pub const BARS_MIN_SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.2..=10.0;
+pub const BARS_MIN_SIZE_RANGE: RangeInclusive<f32> = 0.2..=10.0;
 /// Largest manual bar on one side, in percent of the frame size. Two opposite sides then
 /// leave at least a fifth of the frame.
-pub const BARS_MANUAL_RANGE: std::ops::RangeInclusive<f32> = 0.0..=40.0;
+pub const BARS_MANUAL_RANGE: RangeInclusive<f32> = 0.0..=40.0;
 
 const DEFAULT_THRESHOLD: u32 = 24;
 const DEFAULT_MIN_SIZE: f32 = 1.0;
@@ -58,7 +59,7 @@ impl ManualBars {
 }
 
 /// Range of every coordinate of a [`Cutout`], in percent of the monitor.
-pub const CUTOUT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=100.0;
+pub const CUTOUT_RANGE: RangeInclusive<f32> = 0.0..=100.0;
 /// Smallest width and height of a [`Cutout`], in percent of the monitor.
 pub const CUTOUT_MIN: f32 = 2.0;
 

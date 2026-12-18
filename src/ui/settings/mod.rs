@@ -76,7 +76,8 @@ pub fn show(ui: &mut egui::Ui, view: &mut SettingsView) -> Option<SettingsAction
 
         ui.separator();
         // A later action wins.
-        action = general_section(ui, view).or(action);
+        action =
+            general_section(ui, &mut view.config.language, view.autostart, view.paused).or(action);
     });
     action
 }

@@ -94,10 +94,7 @@ impl ConfigStore {
         if *config == self.saved {
             self.dirty_since = None;
             // Changed back to what is on disk, so a failed save no longer matters.
-            if self.save_failed {
-                self.save_failed = false;
-                self.notice = None;
-            }
+            self.clear_save_failure();
             return None;
         }
         let delay = if self.save_failed {
@@ -119,25 +116,16 @@ impl ConfigStore {
         if *config == self.saved {
             return;
         }
-        if self.read_only {
-            // Keep the file as it is; remember the state so this isn't retried.
-            self.saved = config.clone();
-            self.dirty_since = None;
-            return;
-        }
-        let Some(path) = &self.path else {
-            self.saved = config.clone();
-            self.dirty_since = None;
+        // Read-only or without a file: keep the file as it is, and remember the state so this
+        // isn't retried.
+        let Some(path) = self.path.as_ref().filter(|_| !self.read_only) else {
+            self.mark_saved(config);
             return;
         };
         match save_to(path, config) {
             Ok(()) => {
-                if self.save_failed {
-                    self.save_failed = false;
-                    self.notice = None;
-                }
-                self.saved = config.clone();
-                self.dirty_since = None;
+                self.clear_save_failure();
+                self.mark_saved(config);
             }
             Err(err) => {
                 if !self.save_failed {
@@ -150,6 +138,19 @@ impl ConfigStore {
                 // Stay dirty, so the save is tried again.
                 self.dirty_since = Some(Instant::now());
             }
+        }
+    }
+
+    /// `config` is what the store considers saved, and nothing is pending.
+    fn mark_saved(&mut self, config: &Config) {
+        self.saved = config.clone();
+        self.dirty_since = None;
+    }
+
+    fn clear_save_failure(&mut self) {
+        if self.save_failed {
+            self.save_failed = false;
+            self.notice = None;
         }
     }
 }

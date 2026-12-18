@@ -29,7 +29,12 @@ pub const BLACK_HI: f32 = 0.035;
 /// How much of a glow color is light rather than black: 0 for black, 1 from `hi` up.
 /// Uses the brightest channel, so a saturated dark blue is not mistaken for black.
 pub fn light_alpha(rgb: Rgb, lo: f32, hi: f32) -> f32 {
-    let t = ((rgb[0].max(rgb[1]).max(rgb[2]) - lo) / (hi - lo)).clamp(0.0, 1.0);
+    smoothstep((rgb[0].max(rgb[1]).max(rgb[2]) - lo) / (hi - lo))
+}
+
+/// Hermite smoothstep of `t` in `0.0..=1.0`; `t` outside it is clamped.
+pub fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
@@ -42,6 +47,15 @@ mod tests {
         assert_eq!(SRGB_TO_LINEAR[0], 0.0);
         assert!((SRGB_TO_LINEAR[255] - 1.0).abs() < 1e-6);
         assert!((SRGB_TO_LINEAR[128] - 0.2158).abs() < 1e-3);
+    }
+
+    #[test]
+    fn smoothstep_keeps_the_ends_and_the_middle() {
+        assert_eq!(smoothstep(0.0), 0.0);
+        assert_eq!(smoothstep(1.0), 1.0);
+        assert!((smoothstep(0.5) - 0.5).abs() < 1e-6);
+        assert_eq!(smoothstep(-1.0), 0.0);
+        assert_eq!(smoothstep(2.0), 1.0);
     }
 
     #[test]

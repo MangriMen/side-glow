@@ -90,11 +90,7 @@ pub fn capture_zone_in(content: FrameRect, edge: Edge, depth: u32) -> FrameRect 
     let ranges = content.ranges();
     let (start, end) = edge.across(ranges);
     let depth = depth.clamp(1, (end - start).max(1));
-    let across = if edge.is_far() {
-        (end - depth, end)
-    } else {
-        (start, start + depth)
-    };
+    let across = edge.band((start, end), depth);
     FrameRect::from_ranges(edge.to_xy(edge.along(ranges), across))
 }
 
@@ -116,11 +112,14 @@ pub fn bar_rects((width, height): (u32, u32), insets: Insets) -> Vec<BarRect> {
     let c = content_rect(width, height, insets);
     let (x0, y0, x1, y1) = (c.left, c.top, c.right, c.bottom);
     let w = width.max(1) as f32;
-    let rect = |left: u32, top: u32, right: u32, bottom: u32| PxRect {
-        left: left as i32,
-        top: top as i32,
-        right: right as i32,
-        bottom: bottom as i32,
+    let rect = |left, top, right, bottom| {
+        FrameRect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+        .to_px()
     };
     let across = (x0 as f32 / w, x1 as f32 / w);
     let mut bars = Vec::new();
