@@ -1,10 +1,5 @@
 //! The list of outputs and the editor of a single output.
 
-use super::SettingsAction;
-use super::widgets::{
-    backing_label, combo, edge_label, mapping_label, monitor_combo, on_off_label, override_slider,
-    use_global_label,
-};
 use crate::config::{
     BRIGHTNESS_RANGE, CaptureConfig, Config, Edge, GLOW_SPREAD_RANGE, GlowMode, LookConfig,
     OPACITY_RANGE, OutputConfig, SEGMENTS_RANGE, SegmentMapping, ZONE_DEPTH_RANGE,
@@ -12,6 +7,11 @@ use crate::config::{
 use crate::display::MonitorInfo;
 use crate::display::layout::{is_duplicate, new_manual_output};
 use crate::i18n::{Key, tr, tr_args};
+use crate::ui::settings::SettingsAction;
+use crate::ui::settings::widgets::{
+    backing_label, combo, edge_label, mapping_label, monitor_combo, on_off_label, override_slider,
+    use_global_label,
+};
 use eframe::egui;
 
 pub fn outputs_section(

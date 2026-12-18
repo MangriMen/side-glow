@@ -55,6 +55,16 @@ impl PxRect {
         }
     }
 
+    /// The smallest rectangle holding both.
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+
     /// The size in pixels; an inverted rectangle has none.
     pub fn size_u32(&self) -> (u32, u32) {
         (self.width().max(0) as u32, self.height().max(0) as u32)
@@ -109,5 +119,19 @@ mod tests {
         let mut other_handle = a.clone();
         other_handle.handle += 1;
         assert!(!a.is_same_monitor(&other_handle));
+    }
+
+    #[test]
+    fn a_union_holds_both_rectangles() {
+        let left = PxRect::new(-1920, 200, 1920, 1080);
+        let primary = PxRect::new(0, 0, 2560, 1440);
+        let both = PxRect {
+            left: -1920,
+            top: 0,
+            right: 2560,
+            bottom: 1440,
+        };
+        assert_eq!(left.union(primary), both);
+        assert_eq!(primary.union(left), both);
     }
 }
