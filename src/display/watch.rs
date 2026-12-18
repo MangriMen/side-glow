@@ -133,24 +133,21 @@ mod tests {
 
     #[test]
     fn the_thread_ends_with_the_watcher() {
-        let sentinel = Arc::new(());
-        let held = sentinel.clone();
+        // The sender lives in the thread's closure: the channel disconnects when it ends.
+        let (alive, ended) = mpsc::channel::<()>();
         let watcher = MonitorWatcher::start_every(
             Duration::from_millis(1),
             vec![one("A")],
             move || {
-                let _ = &held;
+                let _ = &alive;
                 vec![one("A")]
             },
             || {},
         );
         drop(watcher);
-        for _ in 0..400 {
-            if Arc::strong_count(&sentinel) == 1 {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("the watcher thread is still running");
+        assert_eq!(
+            ended.recv_timeout(WAIT),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
     }
 }

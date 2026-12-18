@@ -13,22 +13,15 @@ pub fn disambiguate_names(monitors: &mut [MonitorInfo]) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{MonitorHandle, PxRect};
     use super::*;
-    use crate::config::MonitorId;
+    use crate::display::PxRect;
+    use crate::display::test_support;
 
+    /// Same-model monitors share the name, so the device is given apart from it.
     fn monitor(name: &str, device: &str) -> MonitorInfo {
-        MonitorInfo {
-            id: MonitorId {
-                device_path: String::new(),
-                device_name: device.into(),
-                name: name.into(),
-            },
-            handle: MonitorHandle(0),
-            rect: PxRect::default(),
-            scale: 1.0,
-            is_primary: false,
-        }
+        let mut monitor = test_support::monitor(name, PxRect::default(), false);
+        monitor.id.device_name = device.into();
+        monitor
     }
 
     #[test]

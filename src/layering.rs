@@ -35,9 +35,13 @@ fn pure_modules_use_no_platform_or_ui() {
     for dir in ["config", "colors", "display"] {
         rust_files(&src.join(dir), &mut files);
     }
-    for name in ["mod", "plan", "session", "average", "bars"] {
-        files.push(src.join("capture").join(format!("{name}.rs")));
-    }
+    // Capture is pure but for its adapters, so a new file there is checked by default.
+    let mut capture = Vec::new();
+    rust_files(&src.join("capture"), &mut capture);
+    files.extend(capture.into_iter().filter(|file| {
+        let stem = file.file_stem().and_then(|stem| stem.to_str());
+        !matches!(stem, Some("wgc" | "handler" | "sampler"))
+    }));
     assert!(files.len() > 20, "only {} files were checked", files.len());
 
     for file in &files {
