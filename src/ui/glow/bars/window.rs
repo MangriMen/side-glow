@@ -9,7 +9,7 @@ use crate::ui::geometry::{cutout_in_window, rect_in_window};
 use crate::ui::glow::fade::{Fade, FadeStep};
 use crate::ui::glow::look::GlowColors;
 use crate::ui::glow::repaint::Repaint;
-use crate::ui::glow_mesh::{MeshShape, glow_mesh};
+use crate::ui::glow_mesh::{MeshBuilder, MeshShape};
 use crate::ui::hover::HoverReader;
 use crate::ui::overlay::{CaptureExclusion, OverlayState, overlay_builder};
 use eframe::egui::{self, Shape, ViewportId};
@@ -27,6 +27,8 @@ struct EdgeState {
 struct BarsState {
     overlay: OverlayState,
     edges: [EdgeState; 4],
+    /// Per edge, apart from `edges`: their reset must not drop the buffers.
+    meshes: [MeshBuilder; 4],
 }
 
 /// A new window starts hidden and is excluded from the capture before it is shown.
@@ -148,7 +150,7 @@ fn render(
             hole: spec.cutout.map(|c| cutout_in_window(window, c)),
         };
         let look = spec.look.mesh(GlowMode::Overlay, fade);
-        let mesh = glow_mesh(&shape, edge_state.colors.colors(), &look);
+        let mesh = state.meshes[edge.index()].build(&shape, edge_state.colors.colors(), &look);
         // A cutout over the whole bar leaves no triangles (the vertices stay).
         if !mesh.indices.is_empty() {
             ui.painter().add(Shape::mesh(mesh));

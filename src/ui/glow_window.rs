@@ -3,7 +3,7 @@
 use super::glow::fade::{Fade, FadeStep};
 use super::glow::look::{GlowColors, GlowLook};
 use super::glow::repaint::Repaint;
-use super::glow_mesh::{MeshShape, glow_mesh};
+use super::glow_mesh::{MeshBuilder, MeshShape};
 use super::hover::{HoverReader, Target};
 use super::overlay::{CaptureExclusion, OverlayState, overlay_builder};
 use crate::colors::ZoneKey;
@@ -75,6 +75,7 @@ struct GlowState {
     overlay: OverlayState,
     colors: GlowColors,
     fade: Fade,
+    mesh: MeshBuilder,
 }
 
 pub struct GlowWindow {
@@ -180,7 +181,7 @@ fn render(
         };
         let look = spec.look.mesh(spec.mode, fade);
         ui.painter()
-            .add(Shape::mesh(glow_mesh(&shape, colors, &look)));
+            .add(Shape::mesh(state.mesh.build(&shape, colors, &look)));
     }
 
     Repaint::after_frame(fading, animating, spec.look.animation_frame).request(&ctx);

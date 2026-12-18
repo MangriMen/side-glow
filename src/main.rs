@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(feature = "alloc-stats")]
+mod alloc_stats;
 mod app;
 mod capture;
 mod colors;
@@ -45,6 +47,8 @@ fn main() {
     i18n::init();
     logging::init();
     log::info!("SideGlow {} starting", env!("CARGO_PKG_VERSION"));
+    #[cfg(feature = "alloc-stats")]
+    alloc_stats::start();
 
     if let Err(err) = run(instance) {
         log::error!("failed to start: {err}");
