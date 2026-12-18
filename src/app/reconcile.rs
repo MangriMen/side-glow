@@ -8,14 +8,13 @@ use crate::config::Config;
 use crate::display::MonitorInfo;
 use crate::display::layout::{self, ResolvedOutput};
 
-/// Everything the outputs, the capture plans and the specs of the windows depend on. An
-/// input missed here is a change the app does not follow.
+/// Everything the outputs, the capture plans and the specs of the windows depend on, but
+/// the bars the capture reports (the zone previews follow those on their own). An input
+/// missed here is a change the app does not follow.
 struct Inputs {
     config: Config,
     monitors: Vec<MonitorInfo>,
     paused: bool,
-    /// `ColorBus::bars_version`: the zone previews show the bars the capture reports.
-    bars_version: u64,
 }
 
 /// The inputs of the last time everything was worked out.
@@ -25,18 +24,11 @@ pub struct LastInputs(Option<Inputs>);
 impl LastInputs {
     /// Whether these inputs differ from the last ones (the first ones always do); keeps
     /// them for the next time.
-    pub fn changed(
-        &mut self,
-        config: &Config,
-        monitors: &[MonitorInfo],
-        paused: bool,
-        bars_version: u64,
-    ) -> bool {
+    pub fn changed(&mut self, config: &Config, monitors: &[MonitorInfo], paused: bool) -> bool {
         if let Some(last) = &self.0
             && last.config == *config
             && last.monitors == monitors
             && last.paused == paused
-            && last.bars_version == bars_version
         {
             return false;
         }
@@ -44,7 +36,6 @@ impl LastInputs {
             config: config.clone(),
             monitors: monitors.to_vec(),
             paused,
-            bars_version,
         });
         true
     }
@@ -127,23 +118,16 @@ mod tests {
         let config = center_to_right();
         let monitors = center_and_right().to_vec();
         let mut last = LastInputs::default();
-        assert!(
-            last.changed(&config, &monitors, false, 0),
-            "the first inputs"
-        );
-        assert!(
-            !last.changed(&config, &monitors, false, 0),
-            "the same again"
-        );
+        assert!(last.changed(&config, &monitors, false), "the first inputs");
+        assert!(!last.changed(&config, &monitors, false), "the same again");
 
         let mut other = config.clone();
         other.look.opacity -= 0.25;
-        assert!(last.changed(&other, &monitors, false, 0), "config");
-        assert!(last.changed(&config, &monitors[..1], false, 0), "monitors");
-        assert!(last.changed(&config, &monitors[..1], true, 0), "pause");
-        assert!(last.changed(&config, &monitors[..1], true, 1), "bars");
+        assert!(last.changed(&other, &monitors, false), "config");
+        assert!(last.changed(&config, &monitors[..1], false), "monitors");
+        assert!(last.changed(&config, &monitors[..1], true), "pause");
         assert!(
-            !last.changed(&config, &monitors[..1], true, 1),
+            !last.changed(&config, &monitors[..1], true),
             "the same again"
         );
     }

@@ -39,6 +39,8 @@ pub struct SideGlowApp {
     /// What `desired` was worked out from.
     reconciled: LastInputs,
     desired: Desired,
+    /// `ColorBus::bars_version` the previews were made for; `None` makes them again.
+    previews_bars: Option<u64>,
     bus: Arc<ColorBus>,
     capture: CaptureService,
     /// In the order of the active outputs.
@@ -104,6 +106,7 @@ impl SideGlowApp {
             layout_inputs: None,
             reconciled: LastInputs::default(),
             desired: Desired::default(),
+            previews_bars: None,
             capture: CaptureService::new(WgcBackend::new(bus.clone())),
             bus,
             glows: Vec::new(),
@@ -241,15 +244,24 @@ impl SideGlowApp {
     /// anything they depend on changed since the last time (see `LastInputs`). Most passes
     /// are for new colors and change none of it.
     fn reconcile(&mut self, ctx: &egui::Context) {
+        if self
+            .reconciled
+            .changed(&self.config, &self.monitors, self.paused)
+        {
+            self.desired = Desired::new(&self.config, &self.monitors, self.paused);
+            self.reconcile_glows(ctx);
+            self.previews_bars = None;
+        }
         // Read before the bars are: a change in between is seen in the next pass.
         let bars_version = self.bus.bars_version();
-        if !self
-            .reconciled
-            .changed(&self.config, &self.monitors, self.paused, bars_version)
-        {
-            return;
+        if self.previews_bars != Some(bars_version) {
+            self.previews_bars = Some(bars_version);
+            self.reconcile_previews(ctx);
         }
-        let desired = Desired::new(&self.config, &self.monitors, self.paused);
+    }
+
+    fn reconcile_glows(&mut self, ctx: &egui::Context) {
+        let desired = &self.desired;
 
         // A window left out is not shown in the next pass, and egui closes it.
         let mut glows: HashMap<OutputKey, GlowWindow> =
@@ -272,11 +284,14 @@ impl SideGlowApp {
             .collect();
         self.bars_glows
             .set_sources(&self.config, &desired.bars_sources);
+    }
 
-        // One preview layer per source monitor, whatever the number of its outputs.
-        // A monitor captured only for the glow on its bars has one too. What exists depends on
-        // the settings only, not on what the capture found: a window can be created only in
-        // a pass of root.
+    /// One preview layer per source monitor, whatever the number of its outputs.
+    /// A monitor captured only for the glow on its bars has one too. What exists depends on
+    /// the settings only, not on what the capture found: a window can be created only in
+    /// a pass of root. What a layer shows does depend on the bars the capture reports.
+    fn reconcile_previews(&mut self, ctx: &egui::Context) {
+        let desired = &self.desired;
         let mut previews: HashMap<SourceId, ZonePreview> =
             self.previews.drain(..).map(|p| (p.source(), p)).collect();
         if self.config.show_zone_preview {
@@ -300,7 +315,6 @@ impl SideGlowApp {
                 self.previews.push(preview);
             }
         }
-        self.desired = desired;
     }
 
     /// Brings the capture sessions and the windows in line with the outputs, and shows the
@@ -317,18 +331,17 @@ impl SideGlowApp {
         self.bus.retain_bars(|source| desired.keeps_bars(source));
 
         let draft = self.bars_glows.plan(&self.bus);
-        let bars_plan = self.bars_glows.set_readers(draft, &self.bus);
-        wake = [wake, bars_plan.wake].into_iter().flatten().min();
+        let bars_wake = self.bars_glows.set_readers(draft, &self.bus);
+        wake = [wake, bars_wake].into_iter().flatten().min();
         // Before the windows are shown, so a new one starts in the right state.
         self.watched.clear();
         self.watched
             .extend(self.glows.iter().filter_map(GlowWindow::hover_target));
-        self.watched
-            .extend(self.bars_glows.hover_targets(&bars_plan));
+        self.watched.extend(self.bars_glows.hover_targets());
         self.hover.set_targets(&self.watched);
 
         let reader = self.hover.reader();
-        self.bars_glows.show(ctx, &self.bus, &bars_plan, &reader);
+        self.bars_glows.show(ctx, &self.bus, &reader);
         for window in &self.glows {
             window.show(ctx, &self.bus, &reader);
         }
