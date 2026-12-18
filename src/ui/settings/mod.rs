@@ -71,15 +71,12 @@ pub fn show(ui: &mut egui::Ui, view: &mut SettingsView) -> Option<SettingsAction
             &[("count", &view.config.outputs.len())],
         );
         section(ui, outputs_title, "outputs", |ui| {
-            if let Some(a) = outputs_section(ui, view.config, view.monitors) {
-                action = Some(a);
-            }
+            action = outputs_section(ui, view.config, view.monitors);
         });
 
         ui.separator();
-        if let Some(a) = general_section(ui, view) {
-            action = Some(a);
-        }
+        // A later action wins.
+        action = general_section(ui, view).or(action);
     });
     action
 }

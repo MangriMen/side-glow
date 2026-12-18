@@ -19,17 +19,14 @@ pub fn monitor_map(
     outputs: &[ResolvedOutput],
     bus: &ColorBus,
 ) {
-    if monitors.is_empty() {
+    let Some(bounds) = desktop_bounds(monitors) else {
         ui.label(tr(Key::MapNoMonitors));
         return;
-    }
+    };
 
     let size = egui::vec2(ui.available_width(), 150.0);
     let (response, painter) = ui.allocate_painter(size, Sense::click());
-    let area = response.rect.shrink(8.0);
-    let Some(view) = MapView::fit(monitors, area) else {
-        return;
-    };
+    let view = MapView::new(bounds, response.rect.shrink(8.0));
 
     let visuals = ui.visuals().clone();
     let sources: Vec<MonitorId> = source_monitors(config, monitors)
@@ -109,24 +106,23 @@ struct MapView {
     offset: egui::Pos2,
 }
 
+/// The virtual desktop: the rectangle around all monitors, `None` without any.
+fn desktop_bounds(monitors: &[MonitorInfo]) -> Option<PxRect> {
+    monitors.iter().map(|m| m.rect).reduce(PxRect::union)
+}
+
 impl MapView {
-    /// The view of `monitors` inside `area`, or `None` when there are no monitors.
-    fn fit(monitors: &[MonitorInfo], area: Rect) -> Option<Self> {
-        let bounds = monitors.iter().map(|m| m.rect).reduce(|a, b| PxRect {
-            left: a.left.min(b.left),
-            top: a.top.min(b.top),
-            right: a.right.max(b.right),
-            bottom: a.bottom.max(b.bottom),
-        })?;
+    /// The view of the desktop `bounds` inside `area`.
+    fn new(bounds: PxRect, area: Rect) -> Self {
         let scale =
             (area.width() / bounds.width() as f32).min(area.height() / bounds.height() as f32);
         let offset =
             area.center() - egui::vec2(bounds.width() as f32, bounds.height() as f32) * scale / 2.0;
-        Some(Self {
+        Self {
             bounds,
             scale,
             offset,
-        })
+        }
     }
 
     /// The map rectangle of a desktop rectangle, shrunk by `MONITOR_GAP`.
@@ -164,8 +160,8 @@ fn color_strips(
         edge_strip(
             target,
             edge,
-            from + (to - from) * t0,
-            from + (to - from) * t1,
+            egui::lerp(from..=to, t0),
+            egui::lerp(from..=to, t1),
             STRIP_THICKNESS,
         )
     })
@@ -213,15 +209,19 @@ mod tests {
         Rect::from_min_size(pos2(10.0, 20.0), egui::vec2(400.0, 200.0))
     }
 
+    fn fit(monitors: &[MonitorInfo]) -> MapView {
+        MapView::new(desktop_bounds(monitors).unwrap(), area())
+    }
+
     #[test]
-    fn no_monitors_have_no_view() {
-        assert!(MapView::fit(&[], area()).is_none());
+    fn no_monitors_have_no_desktop() {
+        assert_eq!(desktop_bounds(&[]), None);
     }
 
     #[test]
     fn the_desktop_is_centered_and_keeps_its_aspect() {
         let monitors = side_by_side();
-        let view = MapView::fit(&monitors, area()).unwrap();
+        let view = fit(&monitors);
         assert!((view.scale - 0.1).abs() < 1e-6);
         let expected = Rect::from_min_size(pos2(10.0, 70.0), egui::vec2(400.0, 100.0));
         assert_rect_near(view.to_screen(&view.bounds), expected.shrink(MONITOR_GAP));
@@ -233,7 +233,7 @@ mod tests {
             monitor("L", PxRect::new(-1920, 0, 1920, 1080), false),
             monitor("P", PxRect::new(0, 0, 1920, 1080), true),
         ];
-        let view = MapView::fit(&monitors, area()).unwrap();
+        let view = fit(&monitors);
         let left = view.to_screen(&monitors[0].rect);
         let primary = view.to_screen(&monitors[1].rect);
         assert!((left.min.x - (area().min.x + MONITOR_GAP)).abs() < 1e-3);
@@ -244,7 +244,7 @@ mod tests {
     #[test]
     fn a_click_finds_the_monitor_under_it_and_none_in_the_gap_or_outside() {
         let monitors = side_by_side();
-        let view = MapView::fit(&monitors, area()).unwrap();
+        let view = fit(&monitors);
         for monitor in &monitors {
             let center = view.to_screen(&monitor.rect).center();
             let found = view.monitor_at(&monitors, center).unwrap();

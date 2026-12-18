@@ -6,7 +6,7 @@ use crate::colors::Rgb;
 use crate::colors::color::{BLACK_HI, BLACK_LO, light_alpha};
 use crate::config::{Edge, GlowMode};
 use crate::display::layout::SegmentLayout;
-use eframe::egui::{self, Mesh, Pos2, Rect};
+use eframe::egui::{self, Mesh, Pos2, Rangef, Rect};
 
 /// Vertex columns across the glow depth; enough for a smooth falloff curve. Columns are
 /// spaced by `falloff_point`, not evenly, so this covers the whole monitor depth without
@@ -210,7 +210,6 @@ fn cut_hole(
         .filter(|_| shape.spread.is_none())
         .and_then(|hole| grid_hole(shape, hole))
         .map(|hole| {
-            // Colors between rows are mixed in linear light, as `densify_rows` does.
             let mix_weight = |a: f32, b: f32, t: f32| egui::lerp(a..=b, t);
             GridHole {
                 along: (
@@ -225,18 +224,35 @@ fn cut_hole(
         })
 }
 
-/// The point of the glow `along` its edge and `dist` points away from the anchored side.
-fn grid_point(rect: Rect, anchor: Edge, along: f32, dist: f32) -> Pos2 {
-    let ranges = (rect.x_range(), rect.y_range());
-    let (span, depth) = (anchor.along(ranges), anchor.across(ranges));
-    let a = egui::lerp(span.min..=span.max, along);
-    let d = if anchor.is_far() {
-        depth.max - dist
-    } else {
-        depth.min + dist
-    };
-    let (x, y) = anchor.to_xy(a, d);
-    egui::pos2(x, y)
+/// The glow's rectangle seen from its anchored side, worked out once per mesh rather than
+/// per vertex.
+struct GridFrame {
+    anchor: Edge,
+    span: Rangef,
+    depth: Rangef,
+}
+
+impl GridFrame {
+    fn new(rect: Rect, anchor: Edge) -> Self {
+        let ranges = (rect.x_range(), rect.y_range());
+        Self {
+            anchor,
+            span: anchor.along(ranges),
+            depth: anchor.across(ranges),
+        }
+    }
+
+    /// The point `along` the edge (a fraction) and `dist` points away from the anchored side.
+    fn point(&self, along: f32, dist: f32) -> Pos2 {
+        let a = egui::lerp(self.span.min..=self.span.max, along);
+        let d = if self.anchor.is_far() {
+            self.depth.max - dist
+        } else {
+            self.depth.min + dist
+        };
+        let (x, y) = self.anchor.to_xy(a, d);
+        egui::pos2(x, y)
+    }
 }
 
 /// One vertex per crossing of a row and a column, row by row.
@@ -247,9 +263,8 @@ fn emit_vertices(
     columns: &[(f32, f32)],
     look: &MeshLook,
 ) {
-    let rect = shape.rect;
-    let anchor = shape.anchor;
-    let reach = anchor.across((rect.width(), rect.height()));
+    let grid = GridFrame::new(shape.rect, shape.anchor);
+    let reach = grid.depth.span();
     for &(along, color) in rows {
         let light = if look.black_transparent {
             light_alpha(color, BLACK_LO, BLACK_HI)
@@ -261,10 +276,7 @@ fn emit_vertices(
                 GlowMode::Overlay => to_color32(color, weight * look.opacity * light * look.fade),
                 GlowMode::Dedicated => to_color32(color.map(|c| c * weight), look.fade),
             };
-            mesh.colored_vertex(
-                grid_point(rect, anchor, along, x_frac * reach),
-                vertex_color,
-            );
+            mesh.colored_vertex(grid.point(along, x_frac * reach), vertex_color);
         }
     }
 }

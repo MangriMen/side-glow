@@ -16,11 +16,7 @@ use eframe::egui::{self, Color32, Sense};
 
 /// The source monitors with the bars the capture uses now (or the manual ones), for the
 /// schemes and for "use as manual".
-pub fn source_schemes(
-    config: &Config,
-    monitors: &[MonitorInfo],
-    bus: &ColorBus,
-) -> Vec<SourceScheme> {
+fn source_schemes(config: &Config, monitors: &[MonitorInfo], bus: &ColorBus) -> Vec<SourceScheme> {
     source_monitors(config, monitors)
         .into_iter()
         .map(|m| {

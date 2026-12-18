@@ -20,7 +20,7 @@ pub(super) fn scheme_size((width, height): (u32, u32), available: f32) -> Vec2 {
 
 /// Where `content`, in pixels of the monitor, lies in the scheme `frame` of a monitor
 /// `width` pixels wide.
-pub(super) fn picture_rect(frame: Rect, (width, _height): (u32, u32), content: FrameRect) -> Rect {
+pub(super) fn picture_rect(frame: Rect, width: u32, content: FrameRect) -> Rect {
     let scale = frame.width() / width as f32;
     let at = |x: u32, y: u32| {
         Pos2::new(
@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn the_picture_of_the_whole_monitor_is_the_frame() {
-        let picture = picture_rect(frame(), (1000, 500), FrameRect::whole(1000, 500));
+        let picture = picture_rect(frame(), 1000, FrameRect::whole(1000, 500));
         assert_eq!(picture, frame());
     }
 
@@ -105,7 +105,7 @@ mod tests {
             right: 900,
             bottom: 450,
         };
-        let picture = picture_rect(frame(), (1000, 500), content);
+        let picture = picture_rect(frame(), 1000, content);
         assert_eq!(picture.min, pos2(70.0, 40.0));
         assert_eq!(picture.max, pos2(230.0, 120.0));
     }

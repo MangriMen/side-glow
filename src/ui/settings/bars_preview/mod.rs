@@ -12,8 +12,6 @@ use layout::{bar_area, min_size_line, picture_rect, scheme_size};
 
 const BAR_FILL: Color32 = Color32::from_rgb(14, 14, 14);
 const BAR_TEXT: Color32 = Color32::from_rgb(200, 200, 200);
-/// The order the bars are drawn in.
-const EDGES: [Edge; 4] = [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right];
 
 /// A source monitor and the bars it has now.
 pub struct SourceScheme {
@@ -56,7 +54,7 @@ fn scheme(
     let (response, painter) =
         ui.allocate_painter(egui::vec2(ui.available_width(), size.y), Sense::hover());
     let frame = Rect::from_center_size(response.rect.center(), size);
-    let picture = picture_rect(frame, source.size, content);
+    let picture = picture_rect(frame, width, content);
 
     let has_bars = content != FrameRect::whole(width, height);
     paint_monitor(ui.visuals(), &painter, frame, picture, has_bars);
@@ -72,7 +70,7 @@ fn scheme(
         content.insets_in(width, height),
         &font,
     );
-    paint_picture_label(ui, &painter, picture, content, font);
+    paint_picture_label(ui, &painter, picture, content, &font);
 
     if let Some(cutout) = cutout {
         let id = ui.scope_id().with(("cutout", index));
@@ -112,7 +110,7 @@ fn paint_monitor(
 /// Marks on each side how thin a bar the automatic detection ignores.
 fn paint_min_size_lines(painter: &Painter, frame: Rect, min_size_pct: f32) {
     let stroke = Stroke::new(1.0, Color32::from_white_alpha(90));
-    for edge in EDGES {
+    for edge in Edge::ALL {
         let points = min_size_line(frame, edge, min_size_pct);
         painter.extend(Shape::dashed_line(&points, stroke, 3.0, 3.0));
     }
@@ -128,7 +126,7 @@ fn paint_bar_labels(
     font: &FontId,
 ) {
     let unit = tr(Key::UnitPx);
-    for edge in EDGES {
+    for edge in Edge::ALL {
         let px = insets.side(edge);
         if px == 0 {
             continue;
@@ -146,7 +144,7 @@ fn paint_picture_label(
     painter: &Painter,
     picture: Rect,
     content: FrameRect,
-    font: FontId,
+    font: &FontId,
 ) {
     let (w, h) = (content.width(), content.height());
     let ratio = w as f32 / h as f32;
@@ -154,7 +152,7 @@ fn paint_picture_label(
         picture.center(),
         Align2::CENTER_CENTER,
         format!("{w}×{h} · {ratio:.2}:1"),
-        font,
+        font.clone(),
         ui.visuals().strong_text_color(),
     );
 }
