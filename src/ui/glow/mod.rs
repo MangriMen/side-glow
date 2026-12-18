@@ -1,9 +1,10 @@
 //! What the glow windows share: the glow of an output (`glow_window`) and the glow on the
-//! black bars (`bars_glow`).
+//! black bars (`bars`).
 
 use crate::colors::Rgb;
 use eframe::egui::{Color32, Rgba};
 
+pub mod bars;
 pub mod fade;
 pub mod look;
 pub mod repaint;

@@ -1,7 +1,6 @@
 //! The windows of SideGlow: settings, tray, glow and zone-preview overlays. The app uses
 //! only what is re-exported here.
 
-mod bars_glow;
 mod fonts;
 mod geometry;
 mod glow;
@@ -13,8 +12,8 @@ mod preview;
 mod settings;
 mod tray;
 
-pub use bars_glow::BarsGlows;
 pub use fonts::install as install_fonts;
+pub use glow::bars::BarsGlows;
 pub use glow_window::{GlowSpec, GlowWindow};
 pub use hover::HoverWatcher;
 pub use preview::{PreviewSpec, ZonePreview};
