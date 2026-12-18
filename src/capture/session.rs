@@ -5,21 +5,31 @@ use super::plan::SourcePlan;
 use crate::display::{MonitorHandle, MonitorInfo};
 use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Starts capture sessions. The capture API sits behind it, so the session logic can be
 /// tested without one; it is called only to start a session, so `dyn` costs nothing.
-pub trait CaptureBackend {
-    /// Starts capturing `plan.monitor` at `plan.target_fps`. The running session reads
-    /// `plan` on every frame, so zone changes need no restart, and sets `ended` to the
-    /// reason when it is about to end by itself.
+///
+/// A start blocks until the capture runs, which takes long (or forever) while a GPU
+/// resets, so it is called on a thread of its own, not on the UI thread.
+pub trait CaptureBackend: Send + Sync {
+    /// Starts capturing `plan.monitor` at `fps`. The running session reads `plan` on every
+    /// frame, so zone changes need no restart, and sets `ended` to the reason when it is
+    /// about to end by itself.
     fn start(
         &self,
         plan: &Arc<Mutex<Arc<SourcePlan>>>,
+        fps: u32,
         ended: &Arc<OnceLock<String>>,
     ) -> Result<Started, String>;
 }
+
+/// Asks the UI thread for a call of `sync`.
+type Waker = Arc<dyn Fn() + Send + Sync>;
+
+type StartResult = Result<Started, String>;
 
 pub struct Started {
     pub control: Box<dyn SessionControl>,
@@ -76,6 +86,8 @@ struct Session {
     name: String,
     plan: Arc<Mutex<Arc<SourcePlan>>>,
     control: Option<Box<dyn SessionControl>>,
+    /// A start in progress; never together with `control`.
+    starting: Option<PendingStart>,
     /// Set to the reason by the running capture when it ends by itself. A new one for every
     /// start, so a capture that is being stopped can't mark the next one.
     ended: Arc<OnceLock<String>>,
@@ -95,6 +107,50 @@ struct Session {
     started_at: Option<Instant>,
 }
 
+/// A start running on its own thread (see [`CaptureBackend`]).
+struct PendingStart {
+    result: Receiver<StartResult>,
+    /// The FPS it starts with.
+    fps: u32,
+}
+
+/// Wakes the UI when dropped: after the start thread sent its result, or when it panicked
+/// without one.
+struct WakeOnDrop(Waker);
+
+impl Drop for WakeOnDrop {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+/// Starts a session on a thread of its own; its result comes through the returned channel,
+/// and then the UI is woken to take it.
+fn spawn_start(
+    backend: &Arc<dyn CaptureBackend>,
+    wake: &Waker,
+    plan: &Arc<Mutex<Arc<SourcePlan>>>,
+    fps: u32,
+    ended: &Arc<OnceLock<String>>,
+) -> Result<Receiver<StartResult>, String> {
+    let (sender, receiver) = mpsc::channel();
+    let (backend, plan, ended) = (backend.clone(), plan.clone(), ended.clone());
+    let wake = WakeOnDrop(wake.clone());
+    let start = move || {
+        let _wake = wake;
+        let result = backend.start(&plan, fps, &ended);
+        // Nobody takes it only if the stopper could not start its thread.
+        if let Err(mpsc::SendError(Ok(started))) = sender.send(result) {
+            let _ = started.control.stop();
+        }
+    };
+    std::thread::Builder::new()
+        .name("sideglow-start-capture".into())
+        .spawn(start)
+        .map(|_| receiver)
+        .map_err(|err| format!("failed to start a thread to start the capture: {err}"))
+}
+
 /// Stops capture threads off the UI thread: stopping joins the thread, which can take long
 /// (or forever) when it is stuck waiting for a GPU that is resetting.
 #[derive(Default)]
@@ -107,12 +163,20 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
 impl Stopper {
     fn stop(&mut self, name: String, control: Box<dyn SessionControl>) {
-        self.threads.retain(|t| !t.is_finished());
-        let stop = move || {
-            if let Err(err) = control.stop() {
-                log::warn!("failed to stop capture of {name}: {err}");
+        self.spawn(move || stop_logged(&name, control));
+    }
+
+    /// Stops a session that is still starting, once it has started.
+    fn stop_when_started(&mut self, name: String, start: PendingStart) {
+        self.spawn(move || {
+            if let Ok(Ok(started)) = start.result.recv() {
+                stop_logged(&name, started.control);
             }
-        };
+        });
+    }
+
+    fn spawn(&mut self, stop: impl FnOnce() + Send + 'static) {
+        self.threads.retain(|t| !t.is_finished());
         match std::thread::Builder::new()
             .name("sideglow-stop-capture".into())
             .spawn(stop)
@@ -131,23 +195,36 @@ impl Stopper {
     }
 }
 
+fn stop_logged(name: &str, control: Box<dyn SessionControl>) {
+    if let Err(err) = control.stop() {
+        log::warn!("failed to stop capture of {name}: {err}");
+    }
+}
+
 pub struct CaptureService {
-    backend: Box<dyn CaptureBackend>,
+    backend: Arc<dyn CaptureBackend>,
+    wake: Waker,
     sessions: HashMap<SessionKey, Session>,
     stopper: Stopper,
 }
 
 impl CaptureService {
-    pub fn new(backend: impl CaptureBackend + 'static) -> Self {
+    /// `wake` asks the UI thread for a call of `sync`, when a start has finished.
+    pub fn new(
+        backend: impl CaptureBackend + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         Self {
-            backend: Box::new(backend),
+            backend: Arc::new(backend),
+            wake: Arc::new(wake),
             sessions: HashMap::new(),
             stopper: Stopper::default(),
         }
     }
 
     /// Brings the running sessions in line with `plans`. Zone changes are applied live;
-    /// FPS changes and failures restart the session after a delay.
+    /// FPS changes and failures restart the session after a delay. Sessions start in the
+    /// background, and `wake` asks for the next call when a start has finished.
     ///
     /// Returns when `sync` should run again to perform a pending restart.
     pub fn sync(&mut self, plans: &[SourcePlan]) -> Option<Duration> {
@@ -172,6 +249,7 @@ impl CaptureService {
                     name: plan.monitor.id.display_name().to_owned(),
                     plan: Arc::new(Mutex::new(Arc::new(plan.clone()))),
                     control: None,
+                    starting: None,
                     ended: Arc::default(),
                     ending_since: None,
                     started_fps: plan.target_fps,
@@ -190,6 +268,7 @@ impl CaptureService {
                 }
             }
 
+            session.take_start(now);
             if let Some(control) = session.control.take_if(|c| c.is_finished()) {
                 let error = control
                     .wait()
@@ -228,11 +307,7 @@ impl CaptureService {
                     // A restart for a new FPS isn't a failure; don't carry old ones over.
                     session.failures = 0;
                 }
-                session.restart(&*self.backend, &mut self.stopper, now);
-                if session.control.is_none() {
-                    session.failures += 1;
-                    session.restart_at = Some(now + retry_delay(session.failures));
-                }
+                session.restart(&self.backend, &self.wake, &mut self.stopper, now);
             }
         }
 
@@ -287,6 +362,9 @@ impl Session {
         if let Some(control) = self.control.take() {
             stopper.stop(self.name.clone(), control);
         }
+        if let Some(start) = self.starting.take() {
+            stopper.stop_when_started(self.name.clone(), start);
+        }
     }
 
     /// When `sync` must look at this session again: for a pending start, or to notice the
@@ -317,35 +395,65 @@ impl Session {
         self.restart_at = Some(now + retry_delay(self.failures));
     }
 
-    fn restart(&mut self, backend: &dyn CaptureBackend, stopper: &mut Stopper, now: Instant) {
+    /// Stops the running session, if any, and starts it anew in the background.
+    fn restart(
+        &mut self,
+        backend: &Arc<dyn CaptureBackend>,
+        wake: &Waker,
+        stopper: &mut Stopper,
+        now: Instant,
+    ) {
         self.stop(stopper);
         self.restart_at = None;
-
-        let plan = self.plan.lock().clone();
         self.ended = Arc::default();
         self.ending_since = None;
-        match backend.start(&self.plan, &self.ended) {
+        let fps = self.plan.lock().target_fps;
+        match spawn_start(backend, wake, &self.plan, fps, &self.ended) {
+            Ok(result) => self.starting = Some(PendingStart { result, fps }),
+            Err(error) => self.start_failed(error, now),
+        }
+    }
+
+    /// Takes the result of a start, once it has finished.
+    fn take_start(&mut self, now: Instant) {
+        let Some(start) = &self.starting else {
+            return;
+        };
+        let result = match start.result.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("the capture start failed".to_owned()),
+        };
+        let fps = start.fps;
+        self.starting = None;
+        match result {
             Ok(started) => {
                 log::info!(
-                    "capturing {} at {} fps ({} zones)",
+                    "capturing {} at {fps} fps ({} zones)",
                     self.name,
-                    plan.target_fps,
-                    plan.zones.len()
+                    self.plan.lock().zones.len()
                 );
                 self.control = Some(started.control);
-                self.started_fps = plan.target_fps;
+                self.started_fps = fps;
+                // The FPS setting may have changed while it started: compare it with the
+                // one it started with, so such a change restarts it like any other.
+                self.seen_fps = fps;
                 self.os_throttled = started.os_throttled;
                 self.started_at = Some(now);
                 self.error = None;
             }
-            Err(error) => {
-                // A start that keeps failing is logged once, not on every retry.
-                if self.error.as_deref() != Some(&error) {
-                    log::error!("failed to start capture of {}: {error}", self.name);
-                }
-                self.error = Some(error);
-            }
+            Err(error) => self.start_failed(error, now),
         }
+    }
+
+    fn start_failed(&mut self, error: String, now: Instant) {
+        // A start that keeps failing is logged once, not on every retry.
+        if self.error.as_deref() != Some(&error) {
+            log::error!("failed to start capture of {}: {error}", self.name);
+        }
+        self.error = Some(error);
+        self.failures += 1;
+        self.restart_at = Some(now + retry_delay(self.failures));
     }
 }
 
@@ -356,9 +464,21 @@ mod tests {
     use crate::config::BlackBarsConfig;
     use crate::display::PxRect;
     use crate::display::test_support::monitor;
-    use std::cell::RefCell;
-    use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Waits while `flag` is set, like a capture stuck on a resetting GPU. Gives up in the
+    /// end, so a test that waits where it must not fails instead of hanging; returns
+    /// whether it gave up.
+    fn wait_while(flag: &AtomicBool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while flag.load(Ordering::SeqCst) {
+            if Instant::now() >= deadline {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        false
+    }
 
     /// One session the fake backend started; shared by the test and the session's control.
     struct FakeSession {
@@ -411,14 +531,8 @@ mod tests {
         }
 
         fn stop(self: Box<Self>) -> Result<(), String> {
-            // Gives up in the end, so a stop called where it must not be fails a test
-            // instead of hanging it.
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while self.0.stop_hangs.load(Ordering::SeqCst) {
-                if Instant::now() >= deadline {
-                    return Err("the stop hung".to_owned());
-                }
-                std::thread::sleep(Duration::from_millis(1));
+            if wait_while(&self.0.stop_hangs) {
+                return Err("the stop hung".to_owned());
             }
             self.0.stopped.store(true, Ordering::SeqCst);
             Ok(())
@@ -430,26 +544,35 @@ mod tests {
         os_throttled: bool,
         /// Starts fail with this while it is set.
         failing: Option<String>,
+        /// Starts panic while it is set.
+        panicking: bool,
         attempts: usize,
         sessions: Vec<Arc<FakeSession>>,
     }
 
     #[derive(Clone, Default)]
-    struct FakeBackend(Rc<RefCell<FakeState>>);
+    struct FakeBackend {
+        state: Arc<Mutex<FakeState>>,
+        /// Starts wait while this is set.
+        hold: Arc<AtomicBool>,
+    }
 
     impl CaptureBackend for FakeBackend {
         fn start(
             &self,
             plan: &Arc<Mutex<Arc<SourcePlan>>>,
+            fps: u32,
             ended: &Arc<OnceLock<String>>,
         ) -> Result<Started, String> {
-            let mut state = self.0.borrow_mut();
-            state.attempts += 1;
+            self.state.lock().attempts += 1;
+            assert!(!wait_while(&self.hold), "the start hung");
+            let mut state = self.state.lock();
+            assert!(!state.panicking, "the start panicked");
             if let Some(error) = &state.failing {
                 return Err(error.clone());
             }
             let session = Arc::new(FakeSession {
-                fps: plan.lock().target_fps,
+                fps,
                 plan: plan.clone(),
                 ended: ended.clone(),
                 result: Mutex::default(),
@@ -480,46 +603,73 @@ mod tests {
     struct Harness {
         backend: FakeBackend,
         service: CaptureService,
+        /// One message for every time the service woke the UI.
+        wakes: Receiver<()>,
         start: Instant,
     }
 
     impl Harness {
         fn new(os_throttled: bool) -> Self {
-            let backend = FakeBackend(Rc::new(RefCell::new(FakeState {
-                os_throttled,
-                ..FakeState::default()
-            })));
+            let backend = FakeBackend::default();
+            backend.state.lock().os_throttled = os_throttled;
+            let (wake, wakes) = mpsc::channel();
             Self {
-                service: CaptureService::new(backend.clone()),
+                service: CaptureService::new(backend.clone(), move || {
+                    let _ = wake.send(());
+                }),
                 backend,
+                wakes,
                 start: Instant::now(),
             }
         }
 
         /// Makes every start fail with `error` from now on, or succeed again with `None`.
         fn fail_starts(&self, error: Option<&str>) {
-            self.backend.0.borrow_mut().failing = error.map(str::to_owned);
+            self.backend.state.lock().failing = error.map(str::to_owned);
         }
 
-        /// Syncs at `ms` with one source at `fps`, or none; returns the wait `sync` asked
-        /// for, in milliseconds.
+        /// Makes starts wait until it is called with `false`.
+        fn hold_starts(&self, hold: bool) {
+            self.backend.hold.store(hold, Ordering::SeqCst);
+        }
+
+        /// Syncs at `ms` with one source at `fps`, or none, like the UI does: again each
+        /// time a start it began wakes it, until no start is left. Returns the wait `sync`
+        /// asked for, in milliseconds.
         fn sync(&mut self, ms: u64, fps: Option<u32>) -> Option<u128> {
+            loop {
+                let wait = self.sync_once(ms, fps);
+                if !self.starting() {
+                    return wait;
+                }
+                self.wakes
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("a finished start wakes the UI");
+            }
+        }
+
+        /// One `sync`, which doesn't wait for the starts it begins.
+        fn sync_once(&mut self, ms: u64, fps: Option<u32>) -> Option<u128> {
             let plans: Vec<_> = fps.into_iter().map(plan).collect();
             self.service
                 .sync_at(&plans, self.start + Duration::from_millis(ms))
                 .map(|wait| wait.as_millis())
         }
 
+        fn starting(&self) -> bool {
+            self.service.sessions.values().any(|s| s.starting.is_some())
+        }
+
         fn attempts(&self) -> usize {
-            self.backend.0.borrow().attempts
+            self.backend.state.lock().attempts
         }
 
         fn session(&self, index: usize) -> Arc<FakeSession> {
-            self.backend.0.borrow().sessions[index].clone()
+            self.backend.state.lock().sessions[index].clone()
         }
 
         fn started(&self) -> usize {
-            self.backend.0.borrow().sessions.len()
+            self.backend.state.lock().sessions.len()
         }
 
         fn status(&self) -> SessionStatus {
@@ -748,6 +898,84 @@ mod tests {
         h.session(0).stop_hangs.store(false, Ordering::SeqCst);
         h.settle();
         assert!(h.session(0).stopped());
+    }
+
+    #[test]
+    fn sync_does_not_wait_for_a_slow_start() {
+        let mut h = Harness::new(true);
+        h.hold_starts(true);
+        assert_eq!(h.sync_once(0, Some(30)), None);
+        assert_eq!(h.status(), SessionStatus::Starting);
+        assert_eq!(h.sync_once(100, Some(30)), None);
+        assert_eq!(h.status(), SessionStatus::Starting);
+
+        h.hold_starts(false);
+        assert_eq!(h.sync(200, Some(30)), None);
+        assert_eq!(h.status(), SessionStatus::Running);
+        assert_eq!(h.attempts(), 1);
+    }
+
+    #[test]
+    fn a_failed_start_keeps_its_error_shown_while_the_retry_starts() {
+        let mut h = Harness::new(true);
+        h.fail_starts(Some("no device"));
+        h.sync(0, Some(30));
+        h.fail_starts(None);
+        h.hold_starts(true);
+        assert_eq!(h.sync_once(3000, Some(30)), None);
+        assert_eq!(h.status(), failed("no device"));
+
+        h.hold_starts(false);
+        h.sync(3100, Some(30));
+        assert_eq!(h.status(), SessionStatus::Running);
+    }
+
+    #[test]
+    fn a_source_removed_while_starting_is_stopped_once_started() {
+        let mut h = Harness::new(true);
+        h.hold_starts(true);
+        h.sync_once(0, Some(30));
+        assert_eq!(h.sync_once(100, None), None);
+        assert!(h.service.status().is_empty());
+
+        h.hold_starts(false);
+        h.settle();
+        assert_eq!(h.started(), 1);
+        assert!(h.session(0).stopped());
+    }
+
+    #[test]
+    fn an_fps_change_while_starting_restarts_the_session_once_started() {
+        let mut h = Harness::new(true);
+        h.hold_starts(true);
+        h.sync_once(0, Some(30));
+        h.sync_once(100, Some(60));
+        h.hold_starts(false);
+        assert_eq!(h.sync(200, Some(60)), Some(400));
+        assert_eq!(h.session(0).fps, 30);
+
+        assert_eq!(h.sync(600, Some(60)), None);
+        assert_eq!(h.started(), 2);
+        assert_eq!(h.session(1).fps, 60);
+    }
+
+    #[test]
+    fn stop_all_stops_a_session_that_is_still_starting() {
+        let mut h = Harness::new(true);
+        h.hold_starts(true);
+        h.sync_once(0, Some(30));
+        h.hold_starts(false);
+        h.service.stop_all();
+        assert_eq!(h.started(), 1);
+        assert!(h.session(0).stopped());
+    }
+
+    #[test]
+    fn a_start_that_panics_fails_and_still_wakes_the_ui() {
+        let mut h = Harness::new(true);
+        h.backend.state.lock().panicking = true;
+        assert_eq!(h.sync(0, Some(30)), Some(3000));
+        assert_eq!(h.status(), failed("the capture start failed"));
     }
 
     #[test]

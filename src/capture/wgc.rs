@@ -23,11 +23,16 @@ const SOFT_THROTTLE_ENV: &str = "SIDEGLOW_SOFT_THROTTLE";
 /// by [`ZoneCapture`] and the colors go to the bus.
 pub struct WgcBackend {
     bus: Arc<ColorBus>,
+    /// Whether sessions get `MinUpdateInterval`. Asked once, on the UI thread: a start
+    /// runs on a thread where nothing has set up COM yet.
+    os_throttled: bool,
 }
 
 impl WgcBackend {
-    pub const fn new(bus: Arc<ColorBus>) -> Self {
-        Self { bus }
+    pub fn new(bus: Arc<ColorBus>) -> Self {
+        let os_throttled = std::env::var_os(SOFT_THROTTLE_ENV).is_none()
+            && GraphicsCaptureApi::is_minimum_update_interval_supported().unwrap_or(false);
+        Self { bus, os_throttled }
     }
 }
 
@@ -35,15 +40,12 @@ impl CaptureBackend for WgcBackend {
     fn start(
         &self,
         plan: &Arc<Mutex<Arc<SourcePlan>>>,
+        fps: u32,
         ended: &Arc<OnceLock<String>>,
     ) -> Result<Started, String> {
-        let (handle, fps) = {
-            let plan = plan.lock();
-            (plan.monitor.handle, plan.target_fps)
-        };
+        let handle = plan.lock().monitor.handle;
         let monitor = Monitor::from_raw_hmonitor(handle.0 as *mut std::ffi::c_void);
-        let os_throttled = std::env::var_os(SOFT_THROTTLE_ENV).is_none()
-            && GraphicsCaptureApi::is_minimum_update_interval_supported().unwrap_or(false);
+        let os_throttled = self.os_throttled;
         let interval = if os_throttled {
             MinimumUpdateIntervalSettings::Custom(Duration::from_secs(1) / fps.max(1))
         } else {
