@@ -1,31 +1,38 @@
 //! The settings of the app itself: language, autostart, pause, reset and quit.
 
 use crate::i18n::{Key, Language, tr};
-use crate::ui::settings::widgets::combo;
-use crate::ui::settings::{SettingsAction, SettingsView};
+use crate::ui::settings::SettingsAction;
+use crate::ui::settings::widgets::{checkbox, combo};
 use eframe::egui;
 
-pub fn general_section(ui: &mut egui::Ui, view: &mut SettingsView) -> Option<SettingsAction> {
+pub fn general_section(
+    ui: &mut egui::Ui,
+    language: &mut Language,
+    mut autostart: bool,
+    paused: bool,
+) -> Option<SettingsAction> {
     let mut action = None;
     combo(
         ui,
         "language",
         tr(Key::Language),
         tr(Key::HelpLanguage),
-        &mut view.config.language,
+        language,
         &Language::ALL,
         |l| l.label().into(),
     );
-    let mut autostart = view.autostart;
-    if ui
-        .checkbox(&mut autostart, tr(Key::Autostart))
-        .on_hover_text(tr(Key::HelpAutostart))
-        .changed()
+    if checkbox(
+        ui,
+        &mut autostart,
+        tr(Key::Autostart),
+        tr(Key::HelpAutostart),
+    )
+    .changed()
     {
         action = Some(SettingsAction::SetAutostart(autostart));
     }
     ui.horizontal(|ui| {
-        let pause_label = tr(if view.paused { Key::Resume } else { Key::Pause });
+        let pause_label = tr(if paused { Key::Resume } else { Key::Pause });
         if ui
             .button(pause_label)
             .on_hover_text(tr(Key::HelpPause))

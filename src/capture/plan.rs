@@ -53,7 +53,7 @@ pub fn zone_geometry(
 }
 
 /// Groups outputs by their source monitor.
-pub fn plan_sources(outputs: &[ResolvedOutput], target_fps: u32, stride: u32) -> Vec<SourcePlan> {
+pub fn plan_sources(outputs: &[ResolvedOutput], capture: &CaptureConfig) -> Vec<SourcePlan> {
     let mut plans: Vec<SourcePlan> = Vec::new();
     for output in outputs {
         let zone = ZonePlan {
@@ -63,7 +63,7 @@ pub fn plan_sources(outputs: &[ResolvedOutput], target_fps: u32, stride: u32) ->
             spans: output.segments.source_spans(output.segment_count),
             project_spans: output.config.mapping == SegmentMapping::Aligned,
         };
-        plan_of(&mut plans, &output.source, target_fps, stride, &output.bars)
+        plan_of(&mut plans, &output.source, capture, &output.bars)
             .zones
             .push(zone);
     }
@@ -75,8 +75,7 @@ pub fn plan_sources(outputs: &[ResolvedOutput], target_fps: u32, stride: u32) ->
 fn plan_of<'a>(
     plans: &'a mut Vec<SourcePlan>,
     monitor: &MonitorInfo,
-    target_fps: u32,
-    sample_stride: u32,
+    capture: &CaptureConfig,
     bars: &BlackBarsConfig,
 ) -> &'a mut SourcePlan {
     if let Some(index) = plans
@@ -88,8 +87,8 @@ fn plan_of<'a>(
     plans.push(SourcePlan {
         monitor: monitor.clone(),
         source: SourceId::of(monitor),
-        target_fps,
-        sample_stride,
+        target_fps: capture.target_fps,
+        sample_stride: capture.sample_stride,
         bars: bars.clone(),
         zones: Vec::new(),
     });
@@ -106,13 +105,7 @@ pub fn add_bars_zones(
     capture: &CaptureConfig,
 ) {
     for monitor in sources {
-        let plan = plan_of(
-            plans,
-            monitor,
-            capture.target_fps,
-            capture.sample_stride,
-            &capture.black_bars,
-        );
+        let plan = plan_of(plans, monitor, capture, &capture.black_bars);
         plan.zones.extend(bars_zones(plan.source, capture));
     }
 }
@@ -175,7 +168,7 @@ mod tests {
         let outputs = resolve(&config, &monitors);
         assert_eq!(outputs.len(), 2);
 
-        let plans = plan_sources(&outputs, 30, 4);
+        let plans = plan_sources(&outputs, &config.capture);
         assert_eq!(plans.len(), 1);
         let plan = &plans[0];
         assert_eq!(plan.monitor.id.name, "M");
@@ -188,7 +181,7 @@ mod tests {
         config.sources = vec![monitors[0].id.clone(), monitors[2].id.clone()];
         let sources = source_monitors(&config, &monitors);
         config.outputs = auto_outputs(&monitors, &sources, &[]);
-        let plans = plan_sources(&resolve(&config, &monitors), 30, 4);
+        let plans = plan_sources(&resolve(&config, &monitors), &config.capture);
         assert_eq!(plans.len(), 2);
     }
 
@@ -285,12 +278,12 @@ mod tests {
         let sources = source_monitors(&config, &monitors);
         config.outputs = auto_outputs(&monitors, &sources, &[]);
         config.outputs[0].mapping = SegmentMapping::Aligned;
-        let plans = plan_sources(&resolve(&config, &monitors), 30, 4);
+        let plans = plan_sources(&resolve(&config, &monitors), &config.capture);
         assert_eq!(plans[0].bars, config.capture.black_bars);
         assert!(plans[0].zones[0].project_spans);
 
         config.outputs[0].mapping = SegmentMapping::Stretch;
-        let plans = plan_sources(&resolve(&config, &monitors), 30, 4);
+        let plans = plan_sources(&resolve(&config, &monitors), &config.capture);
         assert!(!plans[0].zones[0].project_spans);
     }
 
@@ -303,7 +296,7 @@ mod tests {
         let sources = source_monitors(&config, monitors);
         config.outputs = auto_outputs(monitors, &sources, &[]);
         let outputs = resolve(&config, monitors);
-        let mut plans = plan_sources(&outputs, 30, 4);
+        let mut plans = plan_sources(&outputs, &config.capture);
         add_bars_zones(
             &mut plans,
             &bars_sources(&config, monitors, &outputs),

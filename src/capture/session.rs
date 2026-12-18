@@ -2,7 +2,7 @@
 //! restarted for FPS changes and after failures.
 
 use super::plan::SourcePlan;
-use crate::display::{MonitorHandle, MonitorInfo};
+use crate::colors::SourceId;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -68,14 +68,6 @@ fn retry_delay(failures: u32) -> Duration {
     ERROR_RETRY_DELAY
         .saturating_mul(1 << failures.saturating_sub(1).min(8))
         .min(ERROR_RETRY_MAX)
-}
-
-/// Sessions are told apart by `MonitorInfo::identity`.
-type SessionKey = (MonitorHandle, String);
-
-fn session_key(monitor: &MonitorInfo) -> SessionKey {
-    let (handle, device_path) = monitor.identity();
-    (handle, device_path.to_owned())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -210,7 +202,9 @@ fn stop_logged(name: &str, control: Box<dyn SessionControl>) {
 pub struct CaptureService {
     backend: Arc<dyn CaptureBackend>,
     wake: Waker,
-    sessions: HashMap<SessionKey, Session>,
+    /// By the identity of the source monitor: a monitor that came back under a reused
+    /// handle gets a session of its own.
+    sessions: HashMap<SourceId, Session>,
     stopper: Stopper,
 }
 
@@ -240,7 +234,7 @@ impl CaptureService {
     fn sync_at(&mut self, plans: &[SourcePlan], now: Instant) -> Option<Duration> {
         let stopper = &mut self.stopper;
         self.sessions.retain(|key, session| {
-            let keep = plans.iter().any(|p| session_key(&p.monitor) == *key);
+            let keep = plans.iter().any(|p| p.source == *key);
             if !keep {
                 session.stop(stopper);
             }
@@ -248,24 +242,21 @@ impl CaptureService {
         });
 
         for plan in plans {
-            let session = self
-                .sessions
-                .entry(session_key(&plan.monitor))
-                .or_insert_with(|| Session {
-                    name: plan.monitor.id.display_name().to_owned(),
-                    plan: Arc::new(Mutex::new(Arc::new(plan.clone()))),
-                    control: None,
-                    starting: None,
-                    ended: Arc::default(),
-                    ending_since: None,
-                    started_fps: plan.target_fps,
-                    os_throttled: false,
-                    seen_fps: plan.target_fps,
-                    restart_at: Some(now),
-                    error: None,
-                    failures: 0,
-                    started_at: None,
-                });
+            let session = self.sessions.entry(plan.source).or_insert_with(|| Session {
+                name: plan.monitor.id.display_name().to_owned(),
+                plan: Arc::new(Mutex::new(Arc::new(plan.clone()))),
+                control: None,
+                starting: None,
+                ended: Arc::default(),
+                ending_since: None,
+                started_fps: plan.target_fps,
+                os_throttled: false,
+                seen_fps: plan.target_fps,
+                restart_at: Some(now),
+                error: None,
+                failures: 0,
+                started_at: None,
+            });
 
             {
                 let mut current = session.plan.lock();
@@ -396,13 +387,18 @@ impl Session {
         if self.error.as_deref() != Some(&error) {
             log::warn!("capture of {} ended: {error}", self.name);
         }
-        self.error = Some(error);
         if self
             .started_at
             .is_some_and(|at| now.duration_since(at) >= HEALTHY_RUN)
         {
             self.failures = 0;
         }
+        self.schedule_retry(error, now);
+    }
+
+    /// Counts a failure and starts again after a delay that grows with repeated ones.
+    fn schedule_retry(&mut self, error: String, now: Instant) {
+        self.error = Some(error);
         self.failures += 1;
         self.restart_at = Some(now + retry_delay(self.failures));
     }
@@ -470,9 +466,7 @@ impl Session {
         if self.error.as_deref() != Some(&error) {
             log::error!("failed to start capture of {}: {error}", self.name);
         }
-        self.error = Some(error);
-        self.failures += 1;
-        self.restart_at = Some(now + retry_delay(self.failures));
+        self.schedule_retry(error, now);
     }
 }
 

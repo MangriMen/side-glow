@@ -1,12 +1,11 @@
 //! The capture backend on Windows Graphics Capture (the windows-capture crate).
 
-use super::handler::{CaptureFlags, ZoneCapture};
+use super::handler::{CaptureFlags, ZoneCapture, frame_interval};
 use super::plan::SourcePlan;
 use super::session::{CaptureBackend, SessionControl, Started};
 use crate::colors::bus::ColorBus;
 use parking_lot::Mutex;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
 use windows_capture::capture::{CaptureControl, GraphicsCaptureApiHandler};
 use windows_capture::graphics_capture_api::GraphicsCaptureApi;
 use windows_capture::monitor::Monitor;
@@ -47,7 +46,7 @@ impl CaptureBackend for WgcBackend {
         let monitor = Monitor::from_raw_hmonitor(handle.0 as *mut std::ffi::c_void);
         let os_throttled = self.os_throttled;
         let interval = if os_throttled {
-            MinimumUpdateIntervalSettings::Custom(Duration::from_secs(1) / fps.max(1))
+            MinimumUpdateIntervalSettings::Custom(frame_interval(fps))
         } else {
             MinimumUpdateIntervalSettings::Default
         };

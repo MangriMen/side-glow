@@ -380,7 +380,7 @@ fn placeholder_at(text: &str) -> Option<&str> {
 }
 
 /// The language for a Windows language tag such as `ru-RU`; anything else is English.
-pub fn lang_from_tag(tag: &str) -> Lang {
+fn lang_from_tag(tag: &str) -> Lang {
     let primary = tag.split(['-', '_']).next().unwrap_or("");
     if primary.eq_ignore_ascii_case("ru") {
         Lang::Ru

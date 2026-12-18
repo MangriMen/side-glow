@@ -201,10 +201,8 @@ impl SideGlowApp {
             self.show_settings = false;
         }
 
-        if self.raise_settings {
-            log::info!("raising the settings window");
-        }
         if std::mem::take(&mut self.raise_settings) && self.show_settings {
+            log::info!("raising the settings window");
             // Asked again while already open: it may be minimized or behind other windows.
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -325,7 +323,7 @@ impl SideGlowApp {
     /// windows: eframe closes an immediate window that a pass of root does not show.
     /// Returns when this needs to run again for a pending capture restart or a bars glow
     /// that waits out its grace.
-    fn sync_outputs(&mut self, ctx: &egui::Context) -> Option<Duration> {
+    fn sync_and_show(&mut self, ctx: &egui::Context) -> Option<Duration> {
         self.reconcile(ctx);
         let desired = &self.desired;
 
@@ -374,7 +372,7 @@ impl eframe::App for SideGlowApp {
         self.refresh_monitors();
         self.apply_layout(false);
 
-        let capture_wake = self.sync_outputs(ctx);
+        let capture_wake = self.sync_and_show(ctx);
         let save_wake = self.store.tick(&self.config);
         // Everything else (colors, tray, monitors) wakes the UI itself.
         if let Some(wake) = [capture_wake, save_wake].into_iter().flatten().min() {
@@ -410,7 +408,7 @@ impl eframe::App for SideGlowApp {
             self.handle_action(ui.ctx(), action);
         }
         if self.config != before {
-            // Apply the change in the next logic pass right away.
+            // egui repaints on input only; the windows follow the config in the next pass.
             ui.ctx().request_repaint();
         }
     }

@@ -1,4 +1,4 @@
-//! Shared plumbing for the borderless always-on-top windows (glow and zone preview).
+//! Shared plumbing for the borderless always-on-top windows (the glow, the glow on the bars and the zone preview).
 //!
 //! `state` holds the pure decisions (when to show a window, when its placement is done),
 //! `win32` the calls on the native window; `OverlayState::update` drives both from a pass.
@@ -121,9 +121,7 @@ impl OverlayState {
     /// with mixed DPI. So the actual physical rectangle is compared with the wanted one
     /// and corrected until they match.
     ///
-    /// `no_activate`: a click on the window must not take the focus from the window below.
-    /// `passthrough`: whether the window is click-through, as in `overlay_builder`; it is
-    /// only needed here to know when to look at the `no_activate` bit again.
+    /// `passthrough` is only needed here to know when to look at the `no_activate` bit again.
     pub fn update(
         &mut self,
         ctx: &egui::Context,
@@ -214,15 +212,12 @@ impl OverlayState {
                 Err(err) => log::warn!("cannot raise '{title}': {err}"),
             }
         }
-        // A click-through toggle is applied after this pass, and it clears the bit; one
-        // more pass puts it back.
-        // `|`, not `||`: both values are stored.
+        // winit rewrites the extended style when it shows the window or applies a click-through
+        // toggle (after this pass), so the flag is checked every pass, and one more pass is
+        // requested to see that it stuck. `|`, not `||`: both values are stored.
         let changed = (self.no_activate.replace(no_activate) != Some(no_activate))
             | (self.passthrough.replace(passthrough) != Some(passthrough));
         if hwnd.set_no_activate(no_activate) || changed {
-            // winit rewrites the extended style when it shows the window or changes
-            // its click-through, so the flag is checked on every pass; run one more
-            // to see that it stuck.
             ctx.request_repaint();
         }
         if self.place_natively(hwnd, title, rect) {

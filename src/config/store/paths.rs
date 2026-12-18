@@ -1,6 +1,6 @@
 //! Where the config file and the log live.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub(super) const FILE_NAME: &str = "config.toml";
@@ -19,10 +19,11 @@ pub fn override_config_path(path: PathBuf) {
 /// stays out of the roaming profile.
 pub fn app_dir() -> Option<PathBuf> {
     if let Some(path) = CONFIG_OVERRIDE.get() {
-        return path
-            .parent()
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .map_or_else(|| Some(PathBuf::from(".")), |dir| Some(dir.to_path_buf()));
+        return Some(
+            path.parent()
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
+        );
     }
     std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join(DIR_NAME))
 }

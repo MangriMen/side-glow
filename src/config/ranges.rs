@@ -1,23 +1,24 @@
 //! Valid ranges of the settings, and clamping a loaded config into them.
 
 use super::{BarsGlowConfig, CaptureConfig, Config, LookConfig, OutputConfig};
+use std::ops::RangeInclusive;
 
-pub const FPS_RANGE: std::ops::RangeInclusive<u32> = 1..=144;
-pub const STRIDE_RANGE: std::ops::RangeInclusive<u32> = 1..=64;
-pub const SEGMENTS_RANGE: std::ops::RangeInclusive<u32> = 1..=64;
-pub const ZONE_DEPTH_RANGE: std::ops::RangeInclusive<u32> = 8..=1000;
-pub const GLOW_SPREAD_RANGE: std::ops::RangeInclusive<f32> = 0.01..=0.5;
-pub const BRIGHTNESS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2.0;
-pub const SATURATION_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2.0;
-pub const OPACITY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
-pub const SMOOTHING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2000.0;
-pub const FADE_MS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1000.0;
+pub const FPS_RANGE: RangeInclusive<u32> = 1..=144;
+pub const STRIDE_RANGE: RangeInclusive<u32> = 1..=64;
+pub const SEGMENTS_RANGE: RangeInclusive<u32> = 1..=64;
+pub const ZONE_DEPTH_RANGE: RangeInclusive<u32> = 8..=1000;
+pub const GLOW_SPREAD_RANGE: RangeInclusive<f32> = 0.01..=0.5;
+pub const BRIGHTNESS_RANGE: RangeInclusive<f32> = 0.0..=2.0;
+pub const SATURATION_RANGE: RangeInclusive<f32> = 0.0..=2.0;
+pub const OPACITY_RANGE: RangeInclusive<f32> = 0.0..=1.0;
+pub const SMOOTHING_RANGE: RangeInclusive<f32> = 0.0..=2000.0;
+pub const FADE_MS_RANGE: RangeInclusive<f32> = 0.0..=1000.0;
 
-pub(super) fn clamp_range(value: u32, range: &std::ops::RangeInclusive<u32>) -> u32 {
+pub(super) fn clamp_range(value: u32, range: &RangeInclusive<u32>) -> u32 {
     value.clamp(*range.start(), *range.end())
 }
 
-pub(super) fn clamp_to(value: f32, range: &std::ops::RangeInclusive<f32>, fallback: f32) -> f32 {
+pub(super) fn clamp_to(value: f32, range: &RangeInclusive<f32>, fallback: f32) -> f32 {
     if value.is_finite() {
         value.clamp(*range.start(), *range.end())
     } else {
@@ -49,18 +50,19 @@ impl CaptureConfig {
 
 impl LookConfig {
     fn sanitize(&mut self) {
-        self.fade_ms = clamp_to(self.fade_ms, &FADE_MS_RANGE, 150.0);
-        self.brightness = clamp_to(self.brightness, &BRIGHTNESS_RANGE, 1.0);
-        self.saturation = clamp_to(self.saturation, &SATURATION_RANGE, 1.0);
-        self.smoothing_ms = clamp_to(self.smoothing_ms, &SMOOTHING_RANGE, 150.0);
-        self.glow_spread = clamp_to(self.glow_spread, &GLOW_SPREAD_RANGE, 0.08);
-        self.opacity = clamp_to(self.opacity, &OPACITY_RANGE, 1.0);
+        let d = Self::default();
+        self.fade_ms = clamp_to(self.fade_ms, &FADE_MS_RANGE, d.fade_ms);
+        self.brightness = clamp_to(self.brightness, &BRIGHTNESS_RANGE, d.brightness);
+        self.saturation = clamp_to(self.saturation, &SATURATION_RANGE, d.saturation);
+        self.smoothing_ms = clamp_to(self.smoothing_ms, &SMOOTHING_RANGE, d.smoothing_ms);
+        self.glow_spread = clamp_to(self.glow_spread, &GLOW_SPREAD_RANGE, d.glow_spread);
+        self.opacity = clamp_to(self.opacity, &OPACITY_RANGE, d.opacity);
     }
 }
 
 impl BarsGlowConfig {
     fn sanitize(&mut self) {
-        self.opacity = clamp_to(self.opacity, &OPACITY_RANGE, 1.0);
+        self.opacity = clamp_to(self.opacity, &OPACITY_RANGE, Self::default().opacity);
         self.cutout = self.cutout.normalized();
     }
 }
@@ -71,11 +73,16 @@ impl OutputConfig {
         self.zone_depth_px = self
             .zone_depth_px
             .map(|d| clamp_range(d, &ZONE_DEPTH_RANGE));
-        self.opacity = self.opacity.map(|o| clamp_to(o, &OPACITY_RANGE, 1.0));
+        let look = LookConfig::default();
+        self.opacity = self
+            .opacity
+            .map(|o| clamp_to(o, &OPACITY_RANGE, look.opacity));
         self.glow_spread = self
             .glow_spread
-            .map(|d| clamp_to(d, &GLOW_SPREAD_RANGE, 0.08));
-        self.brightness = self.brightness.map(|b| clamp_to(b, &BRIGHTNESS_RANGE, 1.0));
+            .map(|s| clamp_to(s, &GLOW_SPREAD_RANGE, look.glow_spread));
+        self.brightness = self
+            .brightness
+            .map(|b| clamp_to(b, &BRIGHTNESS_RANGE, look.brightness));
     }
 }
 

@@ -19,7 +19,7 @@ pub struct ZoneSpec {
 /// What belongs to the glow on the bars of a source monitor.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sampling {
-    /// The four edges of the picture, as `add_bars_zones` samples them.
+    /// The four edges of the picture, as `bars_zones` plans them.
     pub zones: Vec<ZoneSpec>,
     /// Whether the marks in the bars (the bars themselves and the cutout) are drawn. They are
     /// only while the layer is kept out of the capture: Auto would see them in the bars, and
@@ -31,9 +31,9 @@ pub struct Sampling {
     pub cutout: Option<Cutout>,
 }
 
-/// The zones are the ones `add_bars_zones` plans for `source`, placed the same way.
+/// The zones are the ones `bars_zones` plans for `source`, placed the same way.
 /// `cutout`: the normalized cutout when it is on. `in_bars`: see `Sampling::in_bars`.
-pub fn bars_sampling(
+pub(super) fn bars_sampling(
     source: SourceId,
     size: (u32, u32),
     insets: Insets,

@@ -47,15 +47,22 @@ pub fn use_global_label(value: &str) -> String {
     tr_args(Key::UseGlobal, &[("value", &value)])
 }
 
+/// A slider with a `label`, a `suffix` after the value (`""` for none) and a hover `help`.
 pub fn slider<T: Numeric>(
     ui: &mut egui::Ui,
     value: &mut T,
     range: RangeInclusive<T>,
     label: &str,
     help: &str,
+    suffix: &str,
 ) {
-    ui.add(egui::Slider::new(value, range).text(label))
+    ui.add(egui::Slider::new(value, range).text(label).suffix(suffix))
         .on_hover_text(help);
+}
+
+/// A checkbox with a `label` and a hover `help`.
+pub fn checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str, help: &str) -> egui::Response {
+    ui.checkbox(value, label).on_hover_text(help)
 }
 
 /// A per-output value that falls back to the global setting while unchecked.

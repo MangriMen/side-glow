@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
-const LOG_FILE: &str = "sideglow.log";
+pub const LOG_FILE: &str = "sideglow.log";
 const OLD_LOG_FILE: &str = "sideglow.old.log";
 /// A panic hook must not wait for a log lock held by the panicking thread forever.
 const LOCK_TIMEOUT: Duration = Duration::from_millis(200);

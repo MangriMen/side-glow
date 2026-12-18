@@ -11,7 +11,7 @@ use crate::display::MonitorInfo;
 use crate::display::layout::{Insets, source_monitors};
 use crate::i18n::{Key, tr};
 use crate::ui::settings::bars_preview::{SourceScheme, bars_preview};
-use crate::ui::settings::widgets::{bars_mode_label, combo, slider};
+use crate::ui::settings::widgets::{bars_mode_label, checkbox, combo, slider};
 use eframe::egui::{self, Color32, Sense};
 
 /// The source monitors with the bars the capture uses now (or the manual ones), for the
@@ -81,19 +81,24 @@ fn auto_controls(ui: &mut egui::Ui, bars: &mut BlackBarsConfig, schemes: &[Sourc
         bars.mode = BlackBarsMode::Manual;
     }
     ui.horizontal(|ui| {
-        ui.add(
-            egui::Slider::new(&mut bars.threshold, BARS_THRESHOLD_RANGE)
-                .text(tr(Key::BarsThreshold)),
-        )
-        .on_hover_text(tr(Key::HelpBarsThreshold));
+        slider(
+            ui,
+            &mut bars.threshold,
+            BARS_THRESHOLD_RANGE,
+            tr(Key::BarsThreshold),
+            tr(Key::HelpBarsThreshold),
+            "",
+        );
         threshold_swatch(ui, bars.threshold);
     });
-    ui.add(
-        egui::Slider::new(&mut bars.min_size_pct, BARS_MIN_SIZE_RANGE)
-            .text(tr(Key::BarsMinSize))
-            .suffix(" %"),
-    )
-    .on_hover_text(tr(Key::HelpBarsMinSize));
+    slider(
+        ui,
+        &mut bars.min_size_pct,
+        BARS_MIN_SIZE_RANGE,
+        tr(Key::BarsMinSize),
+        tr(Key::HelpBarsMinSize),
+        " %",
+    );
 }
 
 /// A gray square of the brightness below which a pixel counts as black.
@@ -116,18 +121,24 @@ fn manual_controls(ui: &mut egui::Ui, manual: &mut ManualBars) {
         (&mut manual.left, tr(Key::SideLeft)),
         (&mut manual.right, tr(Key::SideRight)),
     ] {
-        ui.add(
-            egui::Slider::new(value, BARS_MANUAL_RANGE)
-                .text(label)
-                .suffix(" %"),
-        )
-        .on_hover_text(tr(Key::HelpBarsManual));
+        slider(
+            ui,
+            value,
+            BARS_MANUAL_RANGE,
+            label,
+            tr(Key::HelpBarsManual),
+            " %",
+        );
     }
 }
 
 fn glow_controls(ui: &mut egui::Ui, glow: &mut BarsGlowConfig, mode: BlackBarsMode) {
-    ui.checkbox(&mut glow.enabled, tr(Key::GlowOnBars))
-        .on_hover_text(tr(Key::HelpBarsGlow));
+    checkbox(
+        ui,
+        &mut glow.enabled,
+        tr(Key::GlowOnBars),
+        tr(Key::HelpBarsGlow),
+    );
     if !glow.enabled {
         return;
     }
@@ -140,11 +151,20 @@ fn glow_controls(ui: &mut egui::Ui, glow: &mut BarsGlowConfig, mode: BlackBarsMo
         OPACITY_RANGE,
         tr(Key::BarsGlowOpacity),
         tr(Key::HelpBarsGlowOpacity),
+        "",
     );
-    ui.checkbox(&mut glow.fade_on_hover, tr(Key::BarsGlowFade))
-        .on_hover_text(tr(Key::HelpBarsGlowFade));
-    ui.checkbox(&mut glow.cutout_enabled, tr(Key::Cutout))
-        .on_hover_text(tr(Key::HelpBarsGlowCutout));
+    checkbox(
+        ui,
+        &mut glow.fade_on_hover,
+        tr(Key::BarsGlowFade),
+        tr(Key::HelpBarsGlowFade),
+    );
+    checkbox(
+        ui,
+        &mut glow.cutout_enabled,
+        tr(Key::Cutout),
+        tr(Key::HelpBarsGlowCutout),
+    );
     if glow.cutout_enabled {
         cutout_sliders(ui, &mut glow.cutout);
     }
@@ -157,12 +177,14 @@ fn cutout_sliders(ui: &mut egui::Ui, cutout: &mut Cutout) {
         (&mut cutout.x1, tr(Key::SideRight)),
         (&mut cutout.y1, tr(Key::SideBottom)),
     ] {
-        ui.add(
-            egui::Slider::new(value, CUTOUT_RANGE)
-                .text(label)
-                .suffix(" %"),
-        )
-        .on_hover_text(tr(Key::HelpBarsGlowCutout));
+        slider(
+            ui,
+            value,
+            CUTOUT_RANGE,
+            label,
+            tr(Key::HelpBarsGlowCutout),
+            " %",
+        );
     }
     ui.weak(tr(Key::CutoutHint));
 }

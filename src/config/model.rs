@@ -1,12 +1,12 @@
 //! The config types: what the file holds and the queries on it.
 
 use super::bars::{BlackBarsConfig, Cutout};
-use super::migrate::CONFIG_VERSION;
-use super::migrate::legacy_version;
+use super::migrate::{CONFIG_VERSION, legacy_version};
 use super::pretty_f32;
 use crate::i18n::Language;
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
+use std::ops::{Add, Sub};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -227,6 +227,24 @@ impl Edge {
             (across, along)
         } else {
             (along, across)
+        }
+    }
+
+    /// The point `d` in from this edge's side of the range `(min, max)` across it.
+    pub fn inset_from<T: Add<Output = T> + Sub<Output = T>>(self, (min, max): (T, T), d: T) -> T {
+        if self.is_far() { max - d } else { min + d }
+    }
+
+    /// The band `depth` deep at this edge's side of the range `(min, max)` across it.
+    pub fn band<T: Copy + Add<Output = T> + Sub<Output = T>>(
+        self,
+        (min, max): (T, T),
+        depth: T,
+    ) -> (T, T) {
+        if self.is_far() {
+            (max - depth, max)
+        } else {
+            (min, min + depth)
         }
     }
 }

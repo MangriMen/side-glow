@@ -9,8 +9,8 @@ use crate::display::layout::{is_duplicate, new_manual_output};
 use crate::i18n::{Key, tr, tr_args};
 use crate::ui::settings::SettingsAction;
 use crate::ui::settings::widgets::{
-    backing_label, combo, edge_label, mapping_label, monitor_combo, on_off_label, override_slider,
-    use_global_label,
+    backing_label, checkbox, combo, edge_label, mapping_label, monitor_combo, on_off_label,
+    override_slider, use_global_label,
 };
 use eframe::egui;
 
@@ -57,8 +57,7 @@ pub fn outputs_section(
         }
 
         ui.horizontal(|ui| {
-            ui.checkbox(&mut output.enabled, "")
-                .on_hover_text(tr(Key::HelpOutputEnabled));
+            checkbox(ui, &mut output.enabled, "", tr(Key::HelpOutputEnabled));
             egui::CollapsingHeader::new(title)
                 .id_salt(("output", index))
                 .show(ui, |ui| {

@@ -27,7 +27,7 @@ pub struct GlowSpec {
     pub segments: SegmentLayout,
     pub mode: GlowMode,
     pub spread: f32,
-    /// With `fade_on_hover`, the glow fades while the cursor is on this window's monitor.
+    /// Colors, opacity and the hover fade (while the cursor is on this window's monitor).
     pub look: GlowLook,
     pub hide_from_capture: bool,
 }
@@ -106,10 +106,6 @@ impl GlowWindow {
         if *self.spec == spec {
             return false;
         }
-        if self.spec.look.fade_on_hover != spec.look.fade_on_hover {
-            // Switching the option is not animated.
-            self.state.lock().fade = Fade::default();
-        }
         self.spec = Arc::new(spec);
         true
     }
@@ -157,8 +153,12 @@ fn render(
     );
 
     let now = ctx.input(|i| i.time);
-    let hovered = spec.look.fade_on_hover && hover.is_hovered(spec.key.0);
-    let FadeStep { fade, fading } = state.fade.step(now, hovered, spec.look.fade_ms);
+    let FadeStep { fade, fading } = state.fade.step(
+        now,
+        spec.look.fade_on_hover,
+        hover.is_hovered(spec.key.0),
+        spec.look.fade_ms,
+    );
     let animating = bus
         .latest(ZoneKey::Output(spec.key))
         .is_some_and(|colors| state.colors.step(&colors, &spec.look, now));
@@ -340,26 +340,6 @@ mod tests {
         assert!(s.passthrough());
         s.mode = GlowMode::Overlay;
         assert!(s.passthrough());
-    }
-
-    #[test]
-    fn switching_fade_on_hover_restarts_the_fade_level() {
-        let mut window = GlowWindow::new(spec(Edge::Left, GlowMode::Overlay));
-        let midway = {
-            let mut fade = Fade::default();
-            fade.step(0.0, false, 150.0);
-            fade.step(0.0, true, 150.0);
-            fade.step(0.05, true, 150.0);
-            fade
-        };
-        window.state.lock().fade = midway;
-        let mut other = spec(Edge::Left, GlowMode::Overlay);
-        other.look.fade_ms = 300.0;
-        assert!(window.set_spec(other.clone()));
-        assert_eq!(window.state.lock().fade, midway);
-        other.look.fade_on_hover = true;
-        assert!(window.set_spec(other));
-        assert_eq!(window.state.lock().fade, Fade::default());
     }
 
     #[test]

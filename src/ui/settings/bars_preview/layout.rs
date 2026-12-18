@@ -1,7 +1,6 @@
 //! The geometry of a scheme: where the monitor, its picture and the bars lie in points.
 
 use crate::config::Edge;
-use crate::display::layout::FrameRect;
 use eframe::egui::{Pos2, Rangef, Rect, Vec2};
 
 /// Tallest scheme, in points.
@@ -16,22 +15,6 @@ pub(super) fn scheme_size((width, height): (u32, u32), available: f32) -> Vec2 {
         (w, h) = (available, available / aspect);
     }
     Vec2::new(w, h)
-}
-
-/// Where `content`, in pixels of the monitor, lies in the scheme `frame` of a monitor
-/// `width` pixels wide.
-pub(super) fn picture_rect(frame: Rect, width: u32, content: FrameRect) -> Rect {
-    let scale = frame.width() / width as f32;
-    let at = |x: u32, y: u32| {
-        Pos2::new(
-            frame.left() + x as f32 * scale,
-            frame.top() + y as f32 * scale,
-        )
-    };
-    Rect::from_min_max(
-        at(content.left, content.top),
-        at(content.right, content.bottom),
-    )
 }
 
 /// The area of the bar at `edge`: from that side of `frame` to the same side of `picture`,
@@ -55,11 +38,7 @@ pub(super) fn min_size_line(frame: Rect, edge: Edge, pct: f32) -> [Pos2; 2] {
     let ranges = (frame.x_range(), frame.y_range());
     let (along, depth) = (edge.along(ranges), edge.across(ranges));
     let inset = depth.span() * pct / 100.0;
-    let at = if edge.is_far() {
-        depth.max - inset
-    } else {
-        depth.min + inset
-    };
+    let at = edge.inset_from((depth.min, depth.max), inset);
     [along.min, along.max].map(|t| {
         let (x, y) = edge.to_xy(t, at);
         Pos2::new(x, y)
@@ -88,26 +67,6 @@ mod tests {
         let size = scheme_size((1920, 1080), 160.0);
         assert_eq!(size.x, 160.0);
         assert!((size.y - 90.0).abs() < 1e-3);
-    }
-
-    #[test]
-    fn the_picture_of_the_whole_monitor_is_the_frame() {
-        let picture = picture_rect(frame(), 1000, FrameRect::whole(1000, 500));
-        assert_eq!(picture, frame());
-    }
-
-    #[test]
-    fn the_picture_of_letterboxed_content_is_scaled_into_the_frame() {
-        // 1000x500 shown at 200x100: a scale of 0.2.
-        let content = FrameRect {
-            left: 100,
-            top: 50,
-            right: 900,
-            bottom: 450,
-        };
-        let picture = picture_rect(frame(), 1000, content);
-        assert_eq!(picture.min, pos2(70.0, 40.0));
-        assert_eq!(picture.max, pos2(230.0, 120.0));
     }
 
     #[test]

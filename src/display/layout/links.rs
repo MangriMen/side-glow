@@ -2,13 +2,13 @@
 //! and the manual ones the user adds.
 
 use crate::config::{Edge, GlowMode, OutputConfig};
-use crate::display::{MonitorInfo, PxRect};
+use crate::display::{MonitorInfo, PxRect, primary_or_first};
 
 /// Gap in pixels still treated as "touching" (some drivers leave off-by-one seams).
 const ADJACENCY_TOLERANCE: i32 = 2;
 
 /// Returns the edge of `src` that `dst` is attached to, if the monitors share a border.
-pub fn adjacent_edge(src: &PxRect, dst: &PxRect) -> Option<Edge> {
+fn adjacent_edge(src: &PxRect, dst: &PxRect) -> Option<Edge> {
     let overlap_x = src.right.min(dst.right) - src.left.max(dst.left);
     let overlap_y = src.bottom.min(dst.bottom) - src.top.max(dst.top);
     let touches = |a: i32, b: i32| (a - b).abs() <= ADJACENCY_TOLERANCE;
@@ -85,16 +85,14 @@ pub fn is_duplicate(outputs: &[OutputConfig], index: usize) -> bool {
 
 /// A fresh manual output: the primary monitor as the source and another monitor as the
 /// target, on the first edge that isn't linked yet.
+///
 /// The edge that touches the target is tried first. `None` when every link exists already
 /// or there is no other monitor.
 pub fn new_manual_output(
     monitors: &[MonitorInfo],
     existing: &[OutputConfig],
 ) -> Option<OutputConfig> {
-    let source = monitors
-        .iter()
-        .find(|m| m.is_primary)
-        .or(monitors.first())?;
+    let source = primary_or_first(monitors)?;
     for target in monitors.iter().filter(|m| !m.is_same_monitor(source)) {
         let facing = adjacent_edge(&source.rect, &target.rect);
         let edges = facing

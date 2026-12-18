@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 /// How long the window stays shown after the last bar went (the bars of Auto blink while
-/// the picture fades through black). Then it is hidden, not closed (see `BarsGlows::plan`):
+/// the picture fades through black). Then it is hidden, not closed (see `BarsGlows`):
 /// a topmost window that stays shown costs a game or a player below it its direct flip.
 pub const BARS_GRACE: Duration = Duration::from_secs(3);
 

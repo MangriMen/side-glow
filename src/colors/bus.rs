@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Changes smaller than this are not worth a repaint.
 const CHANGE_EPSILON: f32 = 1.0 / 2048.0;
 
-/// Latest captured colors per output. Capture threads publish, glow windows read.
+/// Latest captured colors per zone (`ZoneKey`), and the bars each capture reports. Capture
+/// threads publish, the UI reads.
 ///
 /// `wake` asks the UI for a pass that redraws every glow window.
 pub struct ColorBus {
@@ -98,10 +99,6 @@ impl ColorBus {
         self.bars_readers.lock().clone()
     }
 
-    /// A late frame, one in flight or a session still being stopped can put colors of a zone
-    /// back after `retain` dropped them; the next pass removes them again. The colors of
-    /// `Bars` are keyed by the identity of the session's monitor, so a stale write lands on a
-    /// key nothing reads.
     /// Colors of `Bars` wake the UI only for a source that has a bars glow window: a wake-up
     /// redraws every glow window.
     pub fn publish(&self, key: ZoneKey, colors: Vec<Rgb>) {
@@ -134,6 +131,11 @@ impl ColorBus {
     }
 
     /// Drops colors of zones that no longer exist.
+    ///
+    /// A late frame, one in flight or a session still being stopped can put colors of a zone
+    /// back after this dropped them; the next pass removes them again. The colors of `Bars`
+    /// are keyed by the identity of the session's monitor, so a stale write lands on a key
+    /// nothing reads.
     pub fn retain(&self, mut keep: impl FnMut(ZoneKey) -> bool) {
         self.slots.lock().retain(|key, _| keep(*key));
     }

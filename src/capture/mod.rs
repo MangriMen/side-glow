@@ -2,10 +2,10 @@
 //! from the GPU.
 
 mod average;
-pub mod bars;
+mod bars;
 mod handler;
 mod plan;
-pub mod sampler;
+mod sampler;
 mod session;
 mod wgc;
 
