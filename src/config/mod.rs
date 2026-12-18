@@ -115,10 +115,16 @@ impl Default for Config {
 }
 
 impl Config {
+    /// Brings a config read from a file up to date: the migrations from the version the file
+    /// declares, then clamping into range. A file from a newer version only gets this
+    /// version's number; the store keeps that file read-only.
+    pub fn upgrade(&mut self) {
+        self.migrate();
+        self.sanitize();
+    }
+
     /// Clamps every value into its valid range, so hand-edited files can't break the app.
     pub fn sanitize(&mut self) {
-        self.migrate();
-        self.version = CONFIG_VERSION;
         self.capture.sanitize();
         self.look.sanitize();
         self.bars_glow.sanitize();
@@ -142,6 +148,8 @@ impl Config {
         self.sources = sources;
     }
 
+    /// Moves what older versions stored into today's fields, in version order, and marks the
+    /// config as the current version.
     fn migrate(&mut self) {
         if self.version < 2 {
             // Version 1 stored these on every output. Since version 2 they are global
@@ -162,6 +170,7 @@ impl Config {
                 }
             }
         }
+        self.version = CONFIG_VERSION;
     }
 }
 
@@ -579,7 +588,7 @@ mod tests {
             glow_spread: Some(0.3),
             ..Default::default()
         });
-        config.sanitize();
+        config.migrate();
         assert_eq!(config.version, CONFIG_VERSION);
         let output = &config.outputs[0];
         assert_eq!(
@@ -588,6 +597,26 @@ mod tests {
         );
         // Overrides that already existed in version 1 are kept.
         assert_eq!(output.glow_spread, Some(0.3));
+    }
+
+    #[test]
+    fn a_newer_file_is_not_migrated() {
+        let mut config = Config {
+            version: CONFIG_VERSION + 1,
+            ..Default::default()
+        };
+        config.outputs.push(OutputConfig {
+            mode: Some(GlowMode::Overlay),
+            segments: Some(8),
+            ..Default::default()
+        });
+        config.migrate();
+        assert_eq!(config.version, CONFIG_VERSION);
+        let output = &config.outputs[0];
+        assert_eq!(
+            (output.mode, output.segments),
+            (Some(GlowMode::Overlay), Some(8))
+        );
     }
 
     #[test]

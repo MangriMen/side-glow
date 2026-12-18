@@ -2,6 +2,7 @@
 
 use super::{CONFIG_VERSION, Config};
 use anyhow::{Context as _, Result};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -80,6 +81,12 @@ pub struct ConfigStore {
     notice: Option<Notice>,
 }
 
+/// The config the app starts with, and the store that saves its changes.
+pub struct LoadedConfig {
+    pub store: ConfigStore,
+    pub config: Config,
+}
+
 /// What `load_from` found.
 #[derive(Debug, Default)]
 struct Loaded {
@@ -90,16 +97,19 @@ struct Loaded {
 
 impl ConfigStore {
     /// Loads the config, falling back to defaults when the file is missing or broken.
-    pub fn load() -> (Self, Config) {
+    pub fn load() -> LoadedConfig {
         let path = config_path();
         if CONFIG_OVERRIDE.get().is_none()
             && let (Some(path), Some(legacy)) = (&path, legacy_config_path())
         {
-            migrate_legacy(path, &legacy);
+            copy_legacy(path, &legacy);
         }
         let loaded = path.as_deref().map(load_from).unwrap_or_default();
         let config = loaded.config.clone();
-        (Self::new(path, loaded), config)
+        LoadedConfig {
+            store: Self::new(path, loaded),
+            config,
+        }
     }
 
     fn new(path: Option<PathBuf>, loaded: Loaded) -> Self {
@@ -185,7 +195,7 @@ impl ConfigStore {
 }
 
 /// Copies the config of an older version to the new location, once.
-fn migrate_legacy(path: &Path, legacy: &Path) {
+fn copy_legacy(path: &Path, legacy: &Path) {
     if path.exists() || !legacy.is_file() {
         return;
     }
@@ -214,55 +224,52 @@ fn load_from(path: &Path) -> Loaded {
             };
         }
     };
-    match parse_with_version(&text) {
-        Ok((config, version)) if version > CONFIG_VERSION => {
-            log::warn!("config version {version} is newer than {CONFIG_VERSION}");
-            Loaded {
-                config,
-                notice: Some(Notice::NewerVersion { version }),
-                read_only: true,
-            }
-        }
-        Ok((config, _)) => Loaded {
+    let mut config: Config = match toml::from_str(&text) {
+        Ok(config) => config,
+        Err(err) => return move_aside(path, &err),
+    };
+    let version = config.version;
+    config.upgrade();
+    if version > CONFIG_VERSION {
+        log::warn!("config version {version} is newer than {CONFIG_VERSION}");
+        return Loaded {
             config,
-            ..Default::default()
-        },
-        Err(err) => {
-            let backup = path.with_extension("toml.bak");
-            log::error!(
-                "invalid config {}: {err}; moving it to {}",
-                path.display(),
-                backup.display()
-            );
-            let message = err.message().to_owned();
-            match std::fs::rename(path, &backup) {
-                Ok(()) => Loaded {
-                    notice: Some(Notice::InvalidMoved {
-                        message,
-                        backup: backup.display().to_string(),
-                    }),
-                    ..Default::default()
-                },
-                Err(err) => Loaded {
-                    notice: Some(Notice::InvalidStuck {
-                        message,
-                        error: err.to_string(),
-                    }),
-                    read_only: true,
-                    ..Default::default()
-                },
-            }
-        }
+            notice: Some(Notice::NewerVersion { version }),
+            read_only: true,
+        };
+    }
+    Loaded {
+        config,
+        ..Default::default()
     }
 }
 
-/// Parses and sanitizes a config. Also returns the version the file declared, which
-/// `sanitize` overwrites.
-fn parse_with_version(text: &str) -> Result<(Config, u32), toml::de::Error> {
-    let mut config: Config = toml::from_str(text)?;
-    let version = config.version;
-    config.sanitize();
-    Ok((config, version))
+/// Moves an invalid config file out of the way, so the defaults can be saved in its place.
+fn move_aside(path: &Path, err: &toml::de::Error) -> Loaded {
+    let backup = path.with_extension("toml.bak");
+    log::error!(
+        "invalid config {}: {err}; moving it to {}",
+        path.display(),
+        backup.display()
+    );
+    let message = err.message().to_owned();
+    match std::fs::rename(path, &backup) {
+        Ok(()) => Loaded {
+            notice: Some(Notice::InvalidMoved {
+                message,
+                backup: backup.display().to_string(),
+            }),
+            ..Default::default()
+        },
+        Err(err) => Loaded {
+            notice: Some(Notice::InvalidStuck {
+                message,
+                error: err.to_string(),
+            }),
+            read_only: true,
+            ..Default::default()
+        },
+    }
 }
 
 fn save_to(path: &Path, config: &Config) -> Result<()> {
@@ -270,11 +277,19 @@ fn save_to(path: &Path, config: &Config) -> Result<()> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
     let text = toml::to_string_pretty(config)?;
-    // Write-then-rename so a crash mid-write never leaves a truncated config behind.
+    // Write-then-rename so a crash mid-write never leaves a truncated config behind. The
+    // data reaches the disk before the rename: otherwise a power loss right after it can
+    // leave an empty file under the real name, which the next start moves aside as invalid.
     let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
+    write_synced(&tmp, text.as_bytes()).with_context(|| format!("writing {}", tmp.display()))?;
     std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
     Ok(())
+}
+
+fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 #[cfg(test)]
@@ -282,8 +297,16 @@ mod tests {
     use super::*;
     use crate::config::{Edge, GlowMode, MonitorId, OutputConfig};
 
+    /// A config read from `text` as loading reads it.
     fn parse(text: &str) -> Result<Config, toml::de::Error> {
-        parse_with_version(text).map(|(config, _)| config)
+        let mut config: Config = toml::from_str(text)?;
+        config.upgrade();
+        Ok(config)
+    }
+
+    /// The version `text` declares.
+    fn declared_version(text: &str) -> u32 {
+        toml::from_str::<Config>(text).unwrap().version
     }
 
     /// Files written by each config version (`.gitattributes` keeps them LF), and what the
@@ -311,10 +334,9 @@ mod tests {
     #[test]
     fn files_of_every_version_load_as_today() {
         for (declared, text, expected) in GOLDEN {
-            let (config, version) = parse_with_version(text).unwrap();
-            assert_eq!(version, declared);
+            assert_eq!(declared_version(text), declared);
             assert_eq!(
-                toml::to_string_pretty(&config).unwrap(),
+                toml::to_string_pretty(&parse(text).unwrap()).unwrap(),
                 expected,
                 "version {declared}"
             );
@@ -397,8 +419,7 @@ mod tests {
 
     #[test]
     fn file_without_version_counts_as_version_1() {
-        let (_, version) = parse_with_version("[look]\nbrightness = 0.5\n").unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(declared_version("[look]\nbrightness = 0.5\n"), 1);
         // So the version 1 migration applies to hand-written files too.
         let text = "[[outputs]]\nsegments = 8\nglow_spread = 0.3\n";
         let config = parse(text).unwrap();
@@ -627,6 +648,36 @@ mod tests {
     }
 
     #[test]
+    fn a_save_replaces_the_whole_file_and_leaves_no_temp_file() {
+        let dir = temp_dir("save");
+        let path = dir.join(FILE_NAME);
+        std::fs::write(&path, "a longer text than the saved config ".repeat(200)).unwrap();
+        let mut config = Config::default();
+        config.look.brightness = 1.5;
+
+        save_to(&path, &config).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            toml::to_string_pretty(&config).unwrap()
+        );
+        assert!(!path.with_extension("toml.tmp").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_old_file_as_it_was() {
+        let dir = temp_dir("save-atomic");
+        let path = dir.join(FILE_NAME);
+        std::fs::write(&path, "version = 3\n").unwrap();
+        // A directory in place of the temp file: writing it fails before the rename.
+        std::fs::create_dir(path.with_extension("toml.tmp")).unwrap();
+
+        assert!(save_to(&path, &Config::default()).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "version = 3\n");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn legacy_config_is_copied_once() {
         let dir = temp_dir("legacy");
         let legacy = dir.join("old").join(FILE_NAME);
@@ -634,12 +685,12 @@ mod tests {
         std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
         std::fs::write(&legacy, "[look]\nbrightness = 0.5\n").unwrap();
 
-        migrate_legacy(&path, &legacy);
+        copy_legacy(&path, &legacy);
         assert_eq!(load_from(&path).config.look.brightness, 0.5);
 
         // An existing new config wins over the old one.
         std::fs::write(&legacy, "[look]\nbrightness = 1.5\n").unwrap();
-        migrate_legacy(&path, &legacy);
+        copy_legacy(&path, &legacy);
         assert_eq!(load_from(&path).config.look.brightness, 0.5);
         let _ = std::fs::remove_dir_all(dir);
     }
