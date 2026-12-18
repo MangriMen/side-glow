@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and error messages. The new **Language** setting is Auto by default (the display language of
   Windows), or English / Русский. The log stays in English. The `language` field of the config
   file is `"auto"`, `"en"` or `"ru"`; an older build ignores it and drops it when it saves.
+- "Glow on the bars" setting (off by default, needs Black bars to be Auto or Manual): the black
+  bars of a captured monitor are filled with the colors of the edges of the picture, as if the
+  picture went on. It has its own opacity, and a bar fades out while the cursor is on it
+  (can be turned off).
 - "Show sampled areas" now also shows the glow on the black bars: the four edges of the picture
   that are sampled for it (amber), the bars it lies on (hatched), the area kept free for
   subtitles, and a legend of the colors. The layer also appears over a monitor that is captured
