@@ -86,8 +86,9 @@ struct Session {
     name: String,
     plan: Arc<Mutex<Arc<SourcePlan>>>,
     control: Option<Box<dyn SessionControl>>,
-    /// A start in progress; never together with `control`.
-    starting: Option<PendingStart>,
+    /// The result of a start in progress (see [`CaptureBackend`]); never together with
+    /// `control`.
+    starting: Option<Receiver<StartResult>>,
     /// Set to the reason by the running capture when it ends by itself. A new one for every
     /// start, so a capture that is being stopped can't mark the next one.
     ended: Arc<OnceLock<String>>,
@@ -105,13 +106,6 @@ struct Session {
     /// Failed or too short runs in a row; drives the retry delay.
     failures: u32,
     started_at: Option<Instant>,
-}
-
-/// A start running on its own thread (see [`CaptureBackend`]).
-struct PendingStart {
-    result: Receiver<StartResult>,
-    /// The FPS it starts with.
-    fps: u32,
 }
 
 /// Wakes the UI when dropped: after the start thread sent its result, or when it panicked
@@ -167,9 +161,9 @@ impl Stopper {
     }
 
     /// Stops a session that is still starting, once it has started.
-    fn stop_when_started(&mut self, name: String, start: PendingStart) {
+    fn stop_when_started(&mut self, name: String, start: Receiver<StartResult>) {
         self.spawn(move || {
-            if let Ok(Ok(started)) = start.result.recv() {
+            if let Ok(Ok(started)) = start.recv() {
                 stop_logged(&name, started.control);
             }
         });
@@ -294,9 +288,10 @@ impl CaptureService {
                 if !session.os_throttled || plan.target_fps == session.started_fps {
                     // Nothing to restart for, or the setting went back to the running one.
                     session.restart_at = None;
-                } else if plan.target_fps != session.seen_fps {
+                } else if plan.target_fps != session.seen_fps || session.restart_at.is_none() {
                     // Every change moves the restart back, so dragging a slider
-                    // restarts the session once, after the last change.
+                    // restarts the session once, after the last change. A change made
+                    // while the session started has none yet.
                     session.restart_at = Some(now + FPS_RESTART_DELAY);
                 }
             }
@@ -407,9 +402,9 @@ impl Session {
         self.restart_at = None;
         self.ended = Arc::default();
         self.ending_since = None;
-        let fps = self.plan.lock().target_fps;
-        match spawn_start(backend, wake, &self.plan, fps, &self.ended) {
-            Ok(result) => self.starting = Some(PendingStart { result, fps }),
+        self.started_fps = self.plan.lock().target_fps;
+        match spawn_start(backend, wake, &self.plan, self.started_fps, &self.ended) {
+            Ok(result) => self.starting = Some(result),
             Err(error) => self.start_failed(error, now),
         }
     }
@@ -419,25 +414,21 @@ impl Session {
         let Some(start) = &self.starting else {
             return;
         };
-        let result = match start.result.try_recv() {
+        let result = match start.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Err("the capture start failed".to_owned()),
         };
-        let fps = start.fps;
         self.starting = None;
         match result {
             Ok(started) => {
                 log::info!(
-                    "capturing {} at {fps} fps ({} zones)",
+                    "capturing {} at {} fps ({} zones)",
                     self.name,
+                    self.started_fps,
                     self.plan.lock().zones.len()
                 );
                 self.control = Some(started.control);
-                self.started_fps = fps;
-                // The FPS setting may have changed while it started: compare it with the
-                // one it started with, so such a change restarts it like any other.
-                self.seen_fps = fps;
                 self.os_throttled = started.os_throttled;
                 self.started_at = Some(now);
                 self.error = None;
