@@ -14,8 +14,10 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Check tag against Cargo.toml and CHANGELOG.md
         shell: pwsh
@@ -39,7 +41,7 @@ jobs:
           $hash = (Get-FileHash SideGlow.exe -Algorithm SHA256).Hash.ToLower()
           "$hash  SideGlow.exe" | Set-Content -NoNewline -Encoding ascii SideGlow.exe.sha256
 
-      - uses: softprops/action-gh-release@v3
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           body_path: release-notes.md
           # Created as a draft: review the notes and assets, then publish it by hand.
