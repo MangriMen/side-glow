@@ -128,7 +128,7 @@ fn install_panic_hook() {
             // and a message box there would re-enter it.
             let _ = std::thread::Builder::new()
                 .name("sideglow-crash-dialog".into())
-                .spawn(move || crate::error_dialog::show(&message))
+                .spawn(move || crate::platform::error_dialog::show(&message))
                 .map(std::thread::JoinHandle::join);
         }
     }));

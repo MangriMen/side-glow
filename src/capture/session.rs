@@ -2,7 +2,7 @@
 //! restarted for FPS changes and after failures.
 
 use super::plan::SourcePlan;
-use crate::display::MonitorInfo;
+use crate::display::{MonitorHandle, MonitorInfo};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -58,7 +58,7 @@ fn retry_delay(failures: u32) -> Duration {
 }
 
 /// Sessions are told apart by `MonitorInfo::identity`.
-type SessionKey = (isize, String);
+type SessionKey = (MonitorHandle, String);
 
 fn session_key(monitor: &MonitorInfo) -> SessionKey {
     let (handle, device_path) = monitor.identity();

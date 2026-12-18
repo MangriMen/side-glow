@@ -1,15 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod autostart;
 mod capture;
 mod colors;
 mod config;
 mod display;
-mod error_dialog;
 mod i18n;
-mod instance;
+#[cfg(test)]
+mod layering;
 mod logging;
+mod platform;
 mod ui;
 
 use crate::app::SideGlowApp;
@@ -23,12 +23,23 @@ fn main() {
     // A run with its own config (benchmarks) lives next to a regular instance.
     let instance = if let Some(path) = config_override() {
         config::store::override_config_path(path);
-        instance::Primary::standalone()
+        platform::instance::Primary::standalone()
     } else {
         // Before anything else: a second instance must not touch the log or the config.
-        match instance::acquire() {
-            instance::Instance::Primary(primary) => primary,
-            instance::Instance::AlreadyRunning => return,
+        match platform::instance::acquire() {
+            platform::instance::Instance::Primary(primary) => primary,
+            platform::instance::Instance::AlreadyRunning(asked) => {
+                if let Err(err) = asked {
+                    // The log belongs to the running instance, so a failure is shown in a
+                    // message box: without it, the second start would silently do nothing.
+                    i18n::init();
+                    platform::error_dialog::show(&i18n::tr_args(
+                        i18n::Key::ErrorAlreadyRunning,
+                        &[("error", &err)],
+                    ));
+                }
+                return;
+            }
         }
     };
     i18n::init();
@@ -39,7 +50,7 @@ fn main() {
         log::error!("failed to start: {err}");
         // The config may not have been read (or be broken), so the language of Windows.
         i18n::set(i18n::Language::Auto);
-        error_dialog::show(&i18n::tr_args(
+        platform::error_dialog::show(&i18n::tr_args(
             i18n::Key::ErrorStart,
             &[("error", &err), ("log_hint", &logging::log_hint())],
         ));
@@ -79,7 +90,7 @@ fn config_override_from(
         .map(Into::into)
 }
 
-fn run(instance: instance::Primary) -> eframe::Result<()> {
+fn run(instance: platform::instance::Primary) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(i18n::tr(i18n::Key::WindowTitle))
